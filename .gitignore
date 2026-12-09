@@ -4,3 +4,10 @@ credentials.json
 log.jsonl
 config.json
 __pycache__/
+
+# Claude's notes and other local-only files (see ../CLAUDE.md)
+CLAUDE.md
+CLAUDE.local.md
+CLAUDE_CONTEXT.md
+AGENTS.md
+.claude/
