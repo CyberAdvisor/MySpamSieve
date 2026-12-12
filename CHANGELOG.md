@@ -4,6 +4,10 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [1.1.5] — 2026-12-12
+
+Documentation only. The README has a tagline under the title, "Free, automatic Gmail spam clean-up for Mac", as in the other "My" projects. No change to the scripts.
+
 ## [1.1.4] — 2026-12-12
 
 Documentation only. The README shows the logo as a small icon beside the title, as in the other "My" projects. No change to the scripts.

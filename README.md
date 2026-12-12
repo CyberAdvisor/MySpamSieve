@@ -1,5 +1,7 @@
 # <img src="images/logo.svg" alt="" width="32" height="32" align="top"> My Spam Sieve
 
+**Free, automatic Gmail spam clean-up for Mac**
+
 My Spam Sieve cleans out your Gmail Spam folder and emails you a daily
 digest, so you only look through Spam when something real may be in it.
 It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools). Unlike
