@@ -4,7 +4,7 @@
 
 My Spam Sieve cleans out your Gmail Spam folder and emails you a daily
 digest, so you only look through Spam when something real may be in it.
-It is part of the "My" family of free utilities from Michael Lines. Unlike
+It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools). Unlike
 most of the others, it is not a hosted web app: it runs on your Mac, from
 macOS Shortcuts. See [CHANGELOG.md](CHANGELOG.md) for what has changed in each version.
 
