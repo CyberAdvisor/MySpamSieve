@@ -1,6 +1,4 @@
-<p align="center"><img src="images/logo.svg" alt="My Spam Sieve logo" width="128"></p>
-
-# My Spam Sieve
+# <img src="images/logo.svg" alt="" width="32" height="32" align="top"> My Spam Sieve
 
 My Spam Sieve cleans out your Gmail Spam folder and emails you a daily
 digest, so you only look through Spam when something real may be in it.

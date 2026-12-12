@@ -4,6 +4,10 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [1.1.4] — 2026-12-12
+
+Documentation only. The README shows the logo as a small icon beside the title, as in the other "My" projects. No change to the scripts.
+
 ## [1.1.3] — 2026-12-12
 
 Documentation only. In the README, "Michael Lines" now links to the projects page at [michaellines.fyi/tools](https://michaellines.fyi/tools). No change to the scripts.
