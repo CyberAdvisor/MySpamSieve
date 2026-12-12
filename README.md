@@ -1,7 +1,27 @@
-# Gmail Spam Cleaner
+<p align="center"><img src="images/logo.svg" alt="My Spam Sieve logo" width="128"></p>
+
+# My Spam Sieve
+
+My Spam Sieve cleans out your Gmail Spam folder and emails you a daily
+digest, so you only look through Spam when something real may be in it.
 
 ## Change log
 
+- **v1.1.0 (2026-12-12):** Renamed from Gmail Spam Cleaner (MySpammy) to
+  My Spam Sieve, with a new logo. The digest email now reads "My Spam Sieve"
+  in its subject and first line, and the project folder, GitHub repository
+  and Shortcuts paths are now `MySpamSieve`. Safety fixes: a rule with a
+  missing or empty `pattern` is now skipped (it used to match every
+  message); `"enabled": "false"` in quotes now disables a rule instead of
+  running it; each rule's own `perm_delete` is applied even when two rules
+  share a name; a garbled sender address, a trailing dot (`gmail.com.`) or
+  a DNS outage can no longer cause a Spam Domain deletion. Reliability:
+  the Spam folder is found automatically (including `[Google Mail]/Spam`
+  accounts); one unreadable `log.jsonl` line no longer stops the digest;
+  `config.json` is saved safely; anything that stops a run is reported, in
+  plain words, in the next digest's Errors section. When Spam holds more
+  than 200 messages, the digest lists the newest 200. Existing setups:
+  see "Upgrading from MySpammy" in section 9.
 - **v1.0.9 (2026-11-19):** `config.json.example` and the README rule
   examples now include a disabled sample `deep_subdomain_sender` rule that
   flags sender domains with unusually many subdomain levels.
@@ -66,7 +86,7 @@ account. Turn it on through your Google Account security settings.
 ## 2. Generate an App Password
 
 1. Open your Google Account's App Passwords page.
-2. Create a new app password (name it something like "spam-cleaner").
+2. Create a new app password (name it something like "My Spam Sieve").
 3. Google shows you a 16-character password once -- copy it.
 
 This password only works for mail protocol access (IMAP/SMTP); it does not
@@ -76,7 +96,8 @@ from the same page.
 ## 3. Make sure IMAP is enabled
 
 Gmail settings -> "See all settings" -> Forwarding and POP/IMAP tab ->
-enable IMAP access, if it isn't already.
+enable IMAP access, if it isn't already. On the **Labels** tab, **Spam**
+must have **Show in IMAP** ticked (it is by default).
 
 ## 4. Create credentials.json
 
@@ -118,9 +139,10 @@ Each rule matches text against subject/from/to/body via regex:
 }
 ```
 
+- `name`: give every rule a different name -- `last_hit` and the digest go by name, so two rules with the same name are reported in `errors.log` (each still uses its own `perm_delete`)
 - `field`: one of `subject`, `from`, `to`, `body`
-- `pattern`: a Python regex, matched case-insensitively, matched anywhere in the field (not anchored to the whole string)
-- `enabled`: set `false` to keep a rule around without running it
+- `pattern`: a Python regex, matched case-insensitively, matched anywhere in the field (not anchored to the whole string). Required: a rule with a missing or empty pattern is skipped and reported, never run (an empty pattern would match every message)
+- `enabled`: set `false` to keep a rule around without running it. Write `true` or `false` without quotes: any other value (such as `"false"` in quotes) is reported and the rule is treated as disabled
 - `perm_delete` (optional, defaults to `false`): if `true`, a match is **permanently deleted** instead of moved to Trash -- no 30-day recovery window. Leave this off (or omit it) unless you're confident a rule can't produce a false positive; an invalid value (anything that isn't `true`/`false`) is treated as `false` rather than erroring, so a typo here can never accidentally escalate to permanent deletion.
 - `last_hit` (auto-managed, do not set by hand): the date (Mountain Time) `sweep.py` last saw this rule match a message. Added automatically the first time a rule matches, and updated on every match after that. `config.json` is only rewritten on days a rule actually matched, so a rule with an old (or missing) `last_hit` is a rule you can review for possibly being stale/no-longer-needed. This does not apply to the hardcoded Spam Domain check (section 6), which has no `config.json` entry to update.
 
@@ -158,6 +180,18 @@ kept, so `mail.example.co.uk` is checked as `example.co.uk` rather than
 the full public suffix list. A legitimate sender under a two-part suffix
 that isn't listed could still be checked on the suffix alone and flagged;
 if that happens, add the suffix to `MULTI_PART_SUFFIXES`.
+
+A sender address that has no well-formed domain -- for example a garbled
+From header like `"x" <a@good.com>; b@c` -- is **not** treated as a Spam
+Domain: the check reports it as `malformed` (logged to `errors.log`) and
+the message goes on to normal `config.json` rule matching. A trailing dot
+is ignored (`gmail.com.` is checked as `gmail.com`), and international
+domains are checked in their standard ASCII (punycode) form.
+
+Before a "this domain doesn't exist" answer is believed, the check makes
+sure DNS itself is working by looking up domains that always exist
+(`example.com`, `iana.org`). If those fail too, the answer is treated as
+inconclusive, so a DNS outage during a sweep can't delete anything.
 
 Domain check results are cached for the duration of a single `sweep.py`
 run (many spam messages in one run often share a sender domain), so a
@@ -280,12 +314,23 @@ Tips for writing your own:
 From the project folder:
 
 ```bash
-cd ~/Documents/Projects/MySpammy
+cd ~/Documents/Projects/MySpamSieve
 python3 sweep.py   # scans spam, trashes matches, prints a summary
 python3 digest.py  # sends the digest email immediately
 ```
 
 Check `errors.log` if anything looks off.
+
+### When something goes wrong
+
+Problems are written to `errors.log` in plain words, saying what is wrong
+and what to do, and the next digest lists them under **Errors**. That
+includes anything that stops a run: a missing or invalid `config.json` or
+`credentials.json`, Gmail refusing the app password, no internet
+connection, or a Spam folder that can't be opened. A rule with a mistake
+in it is skipped and reported, while the other rules keep running. If no
+digest arrives at all, look at `errors.log` and `run.log` in the project
+folder: the last lines say why.
 
 Once testing is complete, commit and push your changes, then set up (or confirm) the Shortcuts automations described in section 9.
 
@@ -294,7 +339,7 @@ Once testing is complete, commit and push your changes, then set up (or confirm)
 The project lives in a single folder on the Mac:
 
 ```text
-~/Documents/Projects/MySpammy
+~/Documents/Projects/MySpamSieve
 ```
 
 This folder is connected to GitHub and is where you edit, test, commit,
@@ -307,24 +352,59 @@ Clone the GitHub repository into the Projects directory:
 
 ```bash
 cd ~/Documents/Projects
-git clone https://github.com/CyberAdvisor/MySpammy.git
+git clone https://github.com/CyberAdvisor/MySpamSieve.git
 ```
 
 This creates:
 
 ```text
-~/Documents/Projects/MySpammy
+~/Documents/Projects/MySpamSieve
 ```
 
 Make all code, configuration, and documentation changes in this directory.
 
 The normal workflow is:
 
-1. Make changes in `~/Documents/Projects/MySpammy`.
+1. Make changes in `~/Documents/Projects/MySpamSieve`.
 2. Test the changes there (see section 8).
 3. Commit and push the changes to GitHub.
 
 The next scheduled Shortcuts run automatically picks up the changes, since it runs from this same folder.
+
+### Upgrading from MySpammy (v1.0.x)
+
+If you set this up before v1.1.0, when it was called MySpammy, do these
+steps once. Your `config.json`, `credentials.json` and logs move with the
+folder and need no changes.
+
+1. Rename the folder:
+
+   ```bash
+   cd ~/Documents/Projects && mv MySpammy MySpamSieve
+   ```
+
+2. Point Git at the renamed GitHub repository and get the new version:
+
+   ```bash
+   cd ~/Documents/Projects/MySpamSieve && git remote set-url origin https://github.com/CyberAdvisor/MySpamSieve.git && git pull
+   ```
+
+3. In **Shortcuts**, open **Spam Sweep** and **Spam Digest** and, in each
+   Run Shell Script box, change `MySpammy` to `MySpamSieve`. Until you do,
+   they fail silently: no `run.log` entry and no digest email.
+4. If you have a Gmail filter or search for the digest, change
+   `Spam Cleaner Digest` to `My Spam Sieve Digest` (the new subject).
+5. Check it works without deleting anything:
+
+   ```bash
+   cd ~/Documents/Projects/MySpamSieve && python3 debug_spam.py
+   ```
+
+   The first lines list your rules and the Spam folder found (normally
+   `"[Gmail]/Spam"`). Then look at `errors.log`: v1.1.0 reports rule
+   mistakes it used to accept, such as a rule with no `pattern`, `enabled`
+   written as `"false"` in quotes, or two rules with the same name. Fix
+   any it lists in `config.json` (section 5).
 
 ## 10. Schedule with Shortcuts
 
@@ -333,7 +413,7 @@ macOS's built-in Shortcuts app -- no third-party scheduler required.
 (Shortcuts' Time of Day automations only support Daily/Weekly/Monthly
 repeat, so sub-daily scheduling isn't an option here.)
 
-Shortcuts should run the project from `~/Documents/Projects/MySpammy` -- the
+Shortcuts should run the project from `~/Documents/Projects/MySpamSieve` -- the
 same folder used for development and Git.
 
 ### One-time setup
@@ -349,7 +429,7 @@ same folder used for development and Git.
 3. Paste into the script box:
 
    ```bash
-   cd ~/Documents/Projects/MySpammy && /Library/Developer/CommandLineTools/usr/bin/python3 sweep.py >> run.log 2>&1
+   cd ~/Documents/Projects/MySpamSieve && /Library/Developer/CommandLineTools/usr/bin/python3 sweep.py >> run.log 2>&1
    ```
 
 4. Leave **Shell** set to `/bin/zsh`.
@@ -361,7 +441,7 @@ same folder used for development and Git.
 Repeat the same steps, naming it **Spam Digest**, using:
 
 ```bash
-cd ~/Documents/Projects/MySpammy && /Library/Developer/CommandLineTools/usr/bin/python3 digest.py >> run.log 2>&1
+cd ~/Documents/Projects/MySpamSieve && /Library/Developer/CommandLineTools/usr/bin/python3 digest.py >> run.log 2>&1
 ```
 
 ### Schedule them
@@ -375,7 +455,7 @@ cd ~/Documents/Projects/MySpammy && /Library/Developer/CommandLineTools/usr/bin/
 
 **Verifying it actually ran:** these automations run silently in the
 background with no visible confirmation. Check
-`~/Documents/Projects/MySpammy/run.log` after a scheduled time passes to
+`~/Documents/Projects/MySpamSieve/run.log` after a scheduled time passes to
 confirm the script executed.
 
 **`run.log` resets itself once a day.** Every `sweep.py` run appends a
@@ -396,8 +476,9 @@ rather than the whole day's accumulated sweep history.
 | `digest.py` | Sends the daily summary email, normally run once a day |
 | `config.json` | Your editable rules and digest recipient (does not affect the hardcoded Spam Domain check) |
 | `credentials.json` | Your Gmail address + app password (create from `credentials.json.example`, do not share or commit) |
+| `images/logo.svg` | The My Spam Sieve logo, shown at the top of this README |
 | `log.jsonl` | Deletion log since the last digest (auto-managed) |
-| `errors.log` | Connection/rule errors (auto-managed) -- lines reported in a digest are removed after it's sent; anything logged during the digest run is kept for the next one |
+| `errors.log` | Rule, message and connection problems, and the reason any run stopped, in plain words (auto-managed) -- lines reported in a digest are removed after it's sent; anything logged during the digest run is kept for the next one |
 | `run.log` | Sweep/digest completion log written by your scheduler's shell redirect (not by the Python scripts directly) -- reset by `digest.py` at the start of each of its runs, so it never grows unbounded |
 
 ## Safety notes
@@ -405,8 +486,9 @@ rather than the whole day's accumulated sweep history.
 - **Config.json rule matches go to Trash by default** (30-day recovery window) -- a rule that's too broad is recoverable, not catastrophic. A rule can opt into **permanent deletion** instead by setting `"perm_delete": true` (see section 5); do this only for rules you're confident can't produce a false positive.
 - **The hardcoded Spam Domain check always runs**, but whether it permanently deletes or moves to Trash is controlled by `spam_domain_perm_delete` in `config.json` (defaults to `false`/Trash). Permanent deletion has no recovery window; Trash gives 30 days.
 - `log.jsonl` records `"deletion_type": "trash"` or `"permanent"` for every deletion. The digest email lists sections in this order: **Errors**, **Remaining**, **Rule Trashed**, **Rule Deleted**, then a **DNS Deleted** or **DNS Trashed** section for the hardcoded check depending on the active `spam_domain_perm_delete` setting (both only appear together if you changed that setting mid-period). **Rule Deleted** is itemized by default, or shown as a per-rule count breakdown if `rule_deleted_summary_only` is `true` (see section 5); **Rule Trashed** is always itemized.
-- The digest's **Remaining** header shows the true number of messages in Spam; at most 200 are itemized, and the header notes when the list is capped.
+- The digest's **Remaining** header shows the true number of messages in Spam; at most 200 (the newest) are itemized, and the header notes when the list is capped.
 - `sweep.py`, `digest.py`, and `debug_spam.py` fetch messages without marking them as read, so reading Spam never changes a message's read/unread state.
-- A rule with invalid `field` or unparseable regex is skipped and logged to `errors.log`, not silently ignored or crash-inducing.
-- The hardcoded Spam Domain check (see section 6) only ever deletes on an explicit "this domain doesn't resolve" result -- a failed or inconclusive check never triggers a deletion by itself.
+- A rule with an invalid `field`, a missing, empty or unparseable `pattern`, or an `enabled` value other than `true`/`false` is skipped and logged to `errors.log`, not silently ignored, run anyway, or crash-inducing.
+- `sweep.py`, `digest.py` and `debug_spam.py` find the Spam folder by Gmail's own Spam marker, so accounts whose folders are called `[Google Mail]/...` work too.
+- The hardcoded Spam Domain check (see section 6) only ever deletes on an explicit "this domain doesn't resolve" result while DNS is known to be working -- a failed or inconclusive check, or a malformed sender address, never triggers a deletion by itself.
 - `credentials.json` grants mail access to your account -- keep it out of version control (see `.gitignore`) and revoke the app password from your Google account if it's ever exposed.

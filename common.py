@@ -1,5 +1,5 @@
 """
-Shared utilities for the Gmail spam cleaner.
+Shared utilities for My Spam Sieve, a Gmail Spam folder cleaner.
 
 Uses plain IMAP (to read/trash Spam) and SMTP (to send the digest),
 authenticated with a Gmail address + an App Password -- no OAuth, no
@@ -8,9 +8,23 @@ Google Cloud Console setup required.
 Used by sweep.py (deletes matching spam) and digest.py (sends the daily
 summary).
 
-Version: 1.0.8
+Version: 1.1.0
 
 Change log:
+  - v1.1.0 (2026-12-12): Docstring names the project My Spam Sieve.
+    Safer config handling: a rule with a missing, empty or non-text
+    pattern is skipped (an empty pattern used to match every message), a
+    non-true/false 'enabled' value disables the rule, non-object rules are
+    skipped, and duplicate rule names are reported. match_rule() returns
+    the matched rule itself, so each rule's own perm_delete is applied
+    (get_rule_perm_delete() looked rules up by name and could apply another
+    rule's setting). load_config()/load_credentials() stop with a plain
+    message for a missing file, invalid JSON or the wrong shape.
+    save_config() writes atomically. read_log_entries() skips and reports
+    an unreadable log.jsonl line instead of stopping the digest. Added
+    select_spam_folder(), which finds Spam by its \\Junk flag (for
+    "[Google Mail]" accounts), and run_safely(), which records why a run
+    stopped in errors.log, in plain words, so the next digest reports it.
   - v1.0.8 (2026-11-19): Docstrings for compile_rules(), match_message(),
     and extract_fields() now list the 'to' field alongside subject/from/body.
   - v1.0.7 (2026-11-19): permanently_delete_message() now expunges only the
@@ -38,6 +52,11 @@ import logging
 import os
 import re
 import smtplib
+import socket
+import ssl
+import sys
+import tempfile
+import traceback
 from dataclasses import dataclass
 from datetime import datetime
 from email import message_from_bytes
@@ -53,6 +72,8 @@ IMAP_PORT = 993
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 
+# Fallback only: select_spam_folder() looks the folder up by its \\Junk
+# flag, since some accounts (e.g. UK and German) call it "[Google Mail]/Spam".
 SPAM_FOLDER = '"[Gmail]/Spam"'
 
 VALID_FIELDS = {"subject", "from", "to", "body"}
@@ -93,6 +114,11 @@ logger = logging.getLogger("gmail_spam_cleaner")
 MOUNTAIN_TZ = ZoneInfo("America/Denver")
 
 
+class UserFacingError(RuntimeError):
+    """A problem the user can fix themselves. The message says, in plain
+    words, what is wrong and what to do; run_safely() records it as-is."""
+
+
 def local_timestamp() -> str:
     """Current time in Mountain Time, formatted for log lines, e.g.
     '2026-07-19 08:00 MDT'. Automatically shows MDT or MST depending on
@@ -121,20 +147,69 @@ class CompiledRule:
 # ---------------------------------------------------------------------------
 
 def load_config(path: str = CONFIG_PATH) -> dict:
-    """Load config.json. Raises if the file is missing or not valid JSON --
-    that's a hard stop, since there's nothing sensible to run without it."""
+    """Load and shape-check config.json.
+
+    A missing file, invalid JSON, or the wrong shape (not a { ... } object,
+    or "rules" not a list) is a hard stop with a plain-words
+    UserFacingError -- there's nothing safe to run without a usable config.
+    Individual bad rules are handled later, by compile_rules().
+    """
+    if not os.path.exists(path):
+        raise UserFacingError(
+            f"config.json is missing from {BASE_DIR}. Create it from the example "
+            "(cp config.json.example config.json) -- see README section 5."
+        )
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        try:
+            config = json.load(f)
+        except json.JSONDecodeError as e:
+            raise UserFacingError(
+                f"config.json is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}. "
+                "Fix that spot (a missing comma or quote is the usual cause) -- "
+                "compare with config.json.example and README section 5."
+            ) from e
+    if not isinstance(config, dict):
+        raise UserFacingError(
+            "config.json must be one { ... } object holding your settings and a "
+            '"rules" list, as in config.json.example -- see README section 5.'
+        )
+    if not isinstance(config.get("rules", []), list):
+        raise UserFacingError(
+            'In config.json, "rules" must be a list in square brackets [ ... ], '
+            "as in config.json.example -- see README section 5."
+        )
+    return config
 
 
 def save_config(config: dict, path: str = CONFIG_PATH) -> None:
     """Write config back to config.json, matching the file's original
     2-space-indent style. Used by sweep.py to persist 'last_hit' updates
     (see record_rule_hit()) -- config.json is otherwise hand-edited by the
-    user, so this is only called when a rule was actually hit this run."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
-        f.write("\n")
+    user, so this is only called when a rule was actually hit this run.
+
+    Writes to a temporary file in the same folder and then swaps it in, so
+    a crash or sleep mid-write can never leave config.json half-written.
+    """
+    folder = os.path.dirname(path) or "."
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    fd, tmp_path = tempfile.mkstemp(dir=folder, prefix=".config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def record_rule_hit(config: dict, rule_name: str, date_str: str) -> bool:
@@ -148,7 +223,7 @@ def record_rule_hit(config: dict, rule_name: str, date_str: str) -> bool:
     config.json entry -- e.g. the hardcoded "Spam Domain" check.
     """
     for rule in config.get("rules", []):
-        if rule.get("name") == rule_name:
+        if isinstance(rule, dict) and rule.get("name") == rule_name:
             if rule.get("last_hit") == date_str:
                 return False
             rule["last_hit"] = date_str
@@ -175,9 +250,19 @@ def compile_rules(config: dict) -> list[CompiledRule]:
     """Validate and compile every enabled rule's regex (field in
     subject/from/to/body + pattern).
 
-    A rule with a bad field name or a regex that fails to compile is
-    logged to errors.log and skipped -- it never silently matches
-    everything, and it never crashes the whole sweep.
+    A rule that isn't a { ... } object, has a bad field name, or has a
+    missing, empty, non-text or uncompilable pattern is logged to
+    errors.log and skipped -- it never silently matches everything (an
+    empty pattern would match every message), and it never crashes the
+    whole sweep.
+
+    "enabled" defaults to true when omitted. Any value other than true or
+    false (e.g. the string "false", which would otherwise be truthy) is
+    logged and the rule is treated as disabled -- the safe side.
+
+    Two enabled rules with the same name are both kept (each applies its
+    own perm_delete -- see match_rule()), but a warning is logged because
+    last_hit and the digest can't tell them apart.
 
     Optional "perm_delete" (bool): if true, a match permanently deletes
     the message instead of moving it to Trash. Defaults to False. Any
@@ -185,10 +270,26 @@ def compile_rules(config: dict) -> list[CompiledRule]:
     must never silently escalate a rule to irreversible deletion.
     """
     compiled = []
-    for rule in config.get("rules", []):
-        name = rule.get("name", "<unnamed>")
+    seen_names = set()
+    for index, rule in enumerate(config.get("rules", []), start=1):
+        if not isinstance(rule, dict):
+            logger.warning(
+                "Skipping rule #%d in config.json: each rule must be a { ... } object "
+                "like the examples in config.json.example (README section 5)", index,
+            )
+            continue
 
-        if not rule.get("enabled", True):
+        name = rule.get("name", f"<unnamed rule #{index}>")
+
+        enabled = rule.get("enabled", True)
+        if not isinstance(enabled, bool):
+            logger.warning(
+                "Rule '%s' is not running: 'enabled' must be true or false without quotes, "
+                "got %r -- treated as disabled. Fix it in config.json (README section 5)",
+                name, enabled,
+            )
+            continue
+        if not enabled:
             continue
 
         field = rule.get("field")
@@ -200,11 +301,21 @@ def compile_rules(config: dict) -> list[CompiledRule]:
             )
             continue
 
-        pattern_str = rule.get("pattern", "")
+        pattern_str = rule.get("pattern")
+        if not isinstance(pattern_str, str) or not pattern_str:
+            logger.warning(
+                "Skipping rule '%s': 'pattern' must be a non-empty regex in quotes, got %r "
+                "(an empty pattern would match every message). Fix it in config.json (README section 5)",
+                name, pattern_str,
+            )
+            continue
         try:
             pattern = re.compile(pattern_str, re.IGNORECASE)
         except re.error as e:
-            logger.warning("Skipping rule '%s': invalid regex '%s' (%s)", name, pattern_str, e)
+            logger.warning(
+                "Skipping rule '%s': its pattern '%s' is not a valid regex (%s). "
+                "Fix it in config.json (README section 7)", name, pattern_str, e,
+            )
             continue
 
         perm_delete = rule.get("perm_delete", False)
@@ -215,13 +326,25 @@ def compile_rules(config: dict) -> list[CompiledRule]:
             )
             perm_delete = False
 
+        if name in seen_names:
+            logger.warning(
+                "Two enabled rules are named '%s' in config.json: each still uses its own "
+                "perm_delete, but give them different names so last_hit and the digest "
+                "can tell them apart", name,
+            )
+        seen_names.add(name)
+
         compiled.append(CompiledRule(name=name, field=field, pattern=pattern, perm_delete=perm_delete))
 
     return compiled
 
 
-def match_message(fields: dict, rules: list[CompiledRule]) -> Optional[str]:
-    """Return the name of the first rule that matches, or None.
+def match_rule(fields: dict, rules: list[CompiledRule]) -> Optional[CompiledRule]:
+    """Return the first rule that matches, or None.
+
+    Returns the rule itself (not just its name) so the caller applies that
+    exact rule's perm_delete -- looking a rule up again by name could pick
+    a different rule that happens to share the name.
 
     `fields` is a dict with keys subject/from/to/body (values may be empty
     strings if unavailable).
@@ -229,18 +352,14 @@ def match_message(fields: dict, rules: list[CompiledRule]) -> Optional[str]:
     for rule in rules:
         value = fields.get(rule.field, "") or ""
         if rule.pattern.search(value):
-            return rule.name
+            return rule
     return None
 
 
-def get_rule_perm_delete(rules: list[CompiledRule], rule_name: str) -> bool:
-    """Look up whether a compiled rule (by name) is configured for
-    permanent deletion instead of Trash. Returns False (the safe default)
-    if no rule with that name is found."""
-    for rule in rules:
-        if rule.name == rule_name:
-            return rule.perm_delete
-    return False
+def match_message(fields: dict, rules: list[CompiledRule]) -> Optional[str]:
+    """Return the name of the first rule that matches, or None."""
+    rule = match_rule(fields, rules)
+    return rule.name if rule else None
 
 
 # ---------------------------------------------------------------------------
@@ -250,15 +369,27 @@ def get_rule_perm_delete(rules: list[CompiledRule], rule_name: str) -> bool:
 def load_credentials() -> dict:
     """Load {"email": ..., "app_password": ...} from credentials.json."""
     if not os.path.exists(CREDENTIALS_PATH):
-        raise RuntimeError(
-            f"No credentials.json found at {CREDENTIALS_PATH}. "
-            "Create it with your Gmail address and an App Password -- see README.md."
+        raise UserFacingError(
+            f"credentials.json is missing from {BASE_DIR}. Create it from the example "
+            "(cp credentials.json.example credentials.json) with your Gmail address and "
+            "app password -- see README sections 2 and 4."
         )
     with open(CREDENTIALS_PATH, "r", encoding="utf-8") as f:
-        creds = json.load(f)
+        try:
+            creds = json.load(f)
+        except json.JSONDecodeError as e:
+            raise UserFacingError(
+                f"credentials.json is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}. "
+                "Compare it with credentials.json.example -- see README section 4."
+            ) from e
 
-    if not creds.get("email") or not creds.get("app_password"):
-        raise RuntimeError("credentials.json must contain both 'email' and 'app_password'.")
+    if (not isinstance(creds, dict)
+            or not isinstance(creds.get("email"), str) or not creds.get("email")
+            or not isinstance(creds.get("app_password"), str) or not creds.get("app_password")):
+        raise UserFacingError(
+            'credentials.json must contain both "email" and "app_password" as text in quotes, '
+            "as in credentials.json.example -- see README section 4."
+        )
 
     return creds
 
@@ -277,6 +408,50 @@ def get_smtp_connection() -> smtplib.SMTP_SSL:
     smtp = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT)
     smtp.login(creds["email"], creds["app_password"])
     return smtp
+
+
+# One line of an IMAP LIST reply: (flags) "delimiter" mailbox-name
+_LIST_LINE_RE = re.compile(r'^\((?P<flags>[^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (?P<name>.+)$')
+
+
+def find_spam_folder(imap) -> str:
+    """Return the quoted name of the account's Spam folder.
+
+    Gmail marks Spam with the \\Junk special-use flag in its LIST reply.
+    Looking it up that way works for accounts whose folders are called
+    "[Google Mail]/..." (e.g. UK and German accounts) as well as
+    "[Gmail]/...". Falls back to SPAM_FOLDER if the lookup fails.
+    """
+    try:
+        status, lines = imap.list()
+    except imaplib.IMAP4.error as e:
+        logger.warning("Could not list Gmail folders (%s) -- trying %s", e, SPAM_FOLDER)
+        return SPAM_FOLDER
+    if status == "OK":
+        for line in lines or []:
+            if not isinstance(line, bytes):
+                continue
+            match = _LIST_LINE_RE.match(line.decode("utf-8", "replace"))
+            if match and "\\junk" in match.group("flags").lower().split():
+                name = match.group("name").strip()
+                return name if name.startswith('"') else f'"{name}"'
+    return SPAM_FOLDER
+
+
+def select_spam_folder(imap) -> str:
+    """Find and select the Spam folder; return its quoted name.
+
+    Raises UserFacingError, in plain words, if it can't be opened.
+    """
+    folder = find_spam_folder(imap)
+    status, _ = imap.select(folder)
+    if status != "OK":
+        raise UserFacingError(
+            f"Could not open the Gmail Spam folder ({folder}). Check that IMAP is on in "
+            "Gmail settings and that the Spam label is shown in IMAP "
+            "(Settings > Labels > Spam > Show in IMAP) -- see README section 3."
+        )
+    return folder
 
 
 def trash_message(imap, uid: bytes) -> bool:
@@ -308,7 +483,7 @@ def permanently_delete_message(imap, uid: bytes) -> bool:
     currently in the Spam or Trash label causes true permanent deletion;
     doing the same from any other label just removes that label and
     leaves the message in All Mail. This function assumes the caller has
-    the Spam folder selected (imap.select(SPAM_FOLDER)) when it's called.
+    the Spam folder selected (see select_spam_folder()) when it's called.
 
     Uses UID EXPUNGE (UIDPLUS extension, supported by Gmail) so only this
     message is expunged -- a plain EXPUNGE would also remove any other
@@ -513,14 +688,32 @@ def append_log(entry: dict) -> None:
 
 
 def read_log_entries() -> list[dict]:
+    """Return every deletion record in log.jsonl.
+
+    A line that can't be read (e.g. half-written when the Mac slept
+    mid-run) is skipped and reported in errors.log, so one bad line can
+    never stop the digest.
+    """
     if not os.path.exists(LOG_JSONL_PATH):
         return []
     entries = []
-    with open(LOG_JSONL_PATH, "r", encoding="utf-8") as f:
-        for line in f:
+    with open(LOG_JSONL_PATH, "r", encoding="utf-8", errors="replace") as f:
+        for line_number, line in enumerate(f, start=1):
             line = line.strip()
-            if line:
-                entries.append(json.loads(line))
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                entry = None
+            if not isinstance(entry, dict):
+                logger.warning(
+                    "log.jsonl line %d could not be read and was skipped -- one deletion "
+                    "may be missing from this digest (the message itself is in Trash, or "
+                    "was permanently deleted, as its rule says)", line_number,
+                )
+                continue
+            entries.append(entry)
     return entries
 
 
@@ -571,3 +764,71 @@ def clear_run_log() -> None:
     that one fresh entry for this digest run.
     """
     open(RUN_LOG_PATH, "w", encoding="utf-8").close()
+
+
+# ---------------------------------------------------------------------------
+# Running a script safely
+# ---------------------------------------------------------------------------
+
+def describe_failure(error: BaseException) -> str:
+    """Say in plain words why a run stopped, and what to do about it."""
+    if isinstance(error, UserFacingError):
+        return str(error)
+    if isinstance(error, smtplib.SMTPAuthenticationError) or (
+        isinstance(error, imaplib.IMAP4.error)
+        and any(word in str(error).upper() for word in ("AUTHENTICATIONFAILED", "INVALID CREDENTIALS"))
+    ):
+        return (
+            "Gmail refused the sign-in. Check the email and app password in credentials.json; "
+            "if you changed your Google password or revoked the app password, create a new "
+            "one -- see README sections 2 and 4."
+        )
+    if isinstance(error, imaplib.IMAP4.error):
+        return (
+            f"Gmail's mail server reported a problem: {error}. If it mentions IMAP being "
+            "disabled, turn IMAP on in Gmail settings (README section 3); otherwise the next "
+            "scheduled run will try again."
+        )
+    if isinstance(error, smtplib.SMTPException):
+        return (
+            f"Gmail could not send the digest email: {error}. Check digest_recipient in "
+            "config.json; otherwise the next scheduled run will try again."
+        )
+    if isinstance(error, (socket.gaierror, socket.timeout, ConnectionError, ssl.SSLError)):
+        return (
+            f"Could not reach Gmail ({error}). Check this Mac's internet connection; the next "
+            "scheduled run will try again."
+        )
+    if isinstance(error, PermissionError):
+        return (
+            f"Could not read or write {error.filename}: permission denied. Make sure the "
+            f"project folder {BASE_DIR} and its files belong to you."
+        )
+    return (
+        f"Unexpected error ({type(error).__name__}: {error}). The full details are in "
+        "run.log in the project folder."
+    )
+
+
+def run_safely(script_name: str, run) -> None:
+    """Run a script's run() so that, whatever stops it, the reason is
+    recorded in errors.log in plain words -- and so reported in the next
+    digest -- rather than only in run.log, which the digest empties.
+
+    The full traceback still goes to stderr (run.log under Shortcuts) for
+    troubleshooting, and the script exits with status 1.
+    """
+    try:
+        run()
+    except KeyboardInterrupt:
+        raise
+    except SystemExit as stop:
+        if isinstance(stop.code, str):
+            logger.error("%s stopped: %s", script_name, stop.code)
+        raise
+    except Exception as error:
+        reason = describe_failure(error)
+        logger.error("%s stopped: %s", script_name, reason)
+        traceback.print_exc()
+        print(f"[{local_timestamp()}] {script_name} v{PROJECT_VERSION} stopped: {reason}", file=sys.stderr)
+        sys.exit(1)

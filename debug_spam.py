@@ -19,9 +19,12 @@ Usage:
     python3 debug_spam.py            # check all rules against all spam
     python3 debug_spam.py 42         # only inspect message index 42 in full
 
-Version: 1.0.7
+Version: 1.1.0
 
 Change log:
+  - v1.1.0 (2026-12-12): Prints which folder is Spam (found by its \\Junk
+    flag), reports the per-rule perm_delete that sweep.py would apply, and
+    shows the Spam Domain check's new "malformed" verdict.
   - v1.0.7 (2026-11-19): Fetch with BODY.PEEK[] so inspecting Spam no longer
     marks messages as read. A non-numeric message index now prints a usage
     message instead of crashing with a traceback.
@@ -38,8 +41,9 @@ from common import (
     get_imap_connection,
     parse_message,
     extract_fields,
-    match_message,
-    SPAM_FOLDER,
+    match_rule,
+    select_spam_folder,
+    run_safely,
 )
 from domain_check import check_domain_registration
 from sweep import sender_domain, SPAM_DOMAIN_RULE_NAME
@@ -59,12 +63,14 @@ def describe_structure(msg, indent=""):
     return lines
 
 
-def run():
+def parse_index() -> "int | None":
     try:
-        only_index = int(sys.argv[1]) if len(sys.argv) > 1 else None
+        return int(sys.argv[1]) if len(sys.argv) > 1 else None
     except ValueError:
         raise SystemExit("Usage: python3 debug_spam.py [message_index]")
 
+
+def run(only_index=None):
     config = load_config()
     rules = compile_rules(config)
     print(f"Loaded {len(rules)} enabled/valid rule(s): {[r.name for r in rules]}")
@@ -72,10 +78,8 @@ def run():
 
     imap = get_imap_connection()
     try:
-        status, _ = imap.select(SPAM_FOLDER)
-        if status != "OK":
-            print(f"Could not select {SPAM_FOLDER} (status={status})")
-            return
+        spam_folder = select_spam_folder(imap)
+        print(f"Spam folder: {spam_folder}")
 
         status, data = imap.uid("search", None, "ALL")
         if status != "OK":
@@ -98,7 +102,8 @@ def run():
             try:
                 msg = parse_message(msg_data[0][1])
                 fields = extract_fields(msg)
-                matched = match_message(fields, rules)
+                rule = match_rule(fields, rules)
+                matched = rule.name if rule else None
             except Exception as e:
                 print(f"[{i}] uid={uid.decode()} FAILED TO PROCESS: {e}")
                 continue
@@ -117,7 +122,8 @@ def run():
             print(f"    From:    {fields['from']!r}")
             print(f"    Spam Domain check: {registration_status}"
                   + ("  <-- sweep.py would delete this, skipping config.json rules entirely" if would_delete_as_spam_domain else ""))
-            print(f"    Config.json rule match: {matched}")
+            print(f"    Config.json rule match: {matched}"
+                  + (f" ({'permanent delete' if rule.perm_delete else 'Trash'})" if rule else ""))
             print(f"    Effective verdict (what sweep.py would actually do): {effective_verdict}")
             print(f"    Body length: {len(fields['body'])}")
             print(f"    Body preview: {fields['body'][:150]!r}")
@@ -139,4 +145,5 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    index = parse_index()
+    run_safely("debug_spam.py", lambda: run(index))

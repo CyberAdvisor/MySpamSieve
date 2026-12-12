@@ -3,7 +3,7 @@ Sends a daily digest email with these sections:
   - Errors: any errors.log entries since the last digest
   - Remaining: messages still sitting in Spam (condensed: From/Subject).
     The header always shows the true total in Spam; at most
-    MAX_REMAINING_LISTED messages are itemized.
+    MAX_REMAINING_LISTED messages (the newest) are itemized.
   - Rule Trashed: config.json rule matches without perm_delete (moved to
     Trash, same condensed format)
   - Rule Deleted: config.json rule matches with "perm_delete": true
@@ -22,9 +22,16 @@ Sends a daily digest email with these sections:
 
 Intended to run once every 24 hours via a scheduled automation, at a fixed time.
 
-Version: 1.0.7
+Version: 1.1.0
 
 Change log:
+  - v1.1.0 (2026-12-12): Renamed to My Spam Sieve: the digest subject is
+    now "My Spam Sieve Digest v..." and its first line "My Spam Sieve v...".
+    When Spam holds more than MAX_REMAINING_LISTED messages, the newest are
+    listed (it was the oldest). The Spam folder is found by its \\Junk flag.
+    A digest_recipient that isn't an email address stops the run with a
+    plain message. Anything that stops the run is recorded in errors.log in
+    plain words, so the next digest reports it.
   - v1.0.7 (2026-11-19): Remaining header shows the true total in Spam
     (noting when the list is capped). Fetch with BODY.PEEK[] so building
     the digest no longer marks Spam messages as read. Errors logged during
@@ -57,7 +64,8 @@ from common import (
     local_timestamp,
     MOUNTAIN_TZ,
     PROJECT_VERSION,
-    SPAM_FOLDER,
+    select_spam_folder,
+    run_safely,
 )
 from sweep import SPAM_DOMAIN_RULE_NAME
 
@@ -68,21 +76,20 @@ def list_current_spam_summaries(imap) -> tuple[list[dict], int]:
     """Fetch subject/from for messages currently in Spam.
 
     Returns (summaries, total_in_spam). At most MAX_REMAINING_LISTED
-    messages are fetched and summarized; total_in_spam is the full count,
-    so the digest can report it even when the list is capped.
+    messages -- the newest, since UIDs rise over time -- are fetched and
+    summarized; total_in_spam is the full count, so the digest can report
+    it even when the list is capped.
     """
     summaries = []
 
-    status, _ = imap.select(SPAM_FOLDER)
-    if status != "OK":
-        raise RuntimeError(f"Could not select {SPAM_FOLDER} (status={status})")
+    select_spam_folder(imap)
 
     status, data = imap.uid("search", None, "ALL")
     if status != "OK":
         raise RuntimeError(f"IMAP search failed (status={status})")
 
     all_uids = data[0].split()
-    uids = all_uids[:MAX_REMAINING_LISTED]
+    uids = all_uids[-MAX_REMAINING_LISTED:]
 
     for uid in uids:
         status, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
@@ -117,14 +124,14 @@ def build_digest_body(
 
     remaining_total is the full number of messages in Spam; it defaults to
     len(remaining) when not given. If it exceeds len(remaining), the
-    Remaining header notes that only the first len(remaining) are listed.
+    Remaining header notes that only the newest len(remaining) are listed.
     """
     if remaining_total is None:
         remaining_total = len(remaining)
 
     lines = []
     lines.append(
-        f"Gmail Spam Cleaner v{PROJECT_VERSION} -- Daily Digest "
+        f"My Spam Sieve v{PROJECT_VERSION} -- Daily Digest "
         f"({local_timestamp()})"
     )
     lines.append("")
@@ -170,7 +177,7 @@ def build_digest_body(
     # Remaining -- still sitting in Spam
     remaining_header = f"Remaining: {remaining_total}"
     if remaining_total > len(remaining):
-        remaining_header += f" (showing first {len(remaining)})"
+        remaining_header += f" (showing newest {len(remaining)})"
     lines.append(remaining_header)
     lines.append("-" * 50)
     if remaining:
@@ -239,7 +246,7 @@ def send_digest(sender_email: str, recipient: str, body: str):
     message["From"] = sender_email
     message["To"] = recipient
     message["Subject"] = (
-        f"Spam Cleaner Digest v{PROJECT_VERSION} - "
+        f"My Spam Sieve Digest v{PROJECT_VERSION} - "
         f"{datetime.now(MOUNTAIN_TZ).strftime('%Y-%m-%d')}"
     )
 
@@ -254,7 +261,12 @@ def run():
     config = load_config()
     recipient = config.get("digest_recipient")
     if not recipient or recipient == "you@example.com":
-        raise SystemExit("Set a real 'digest_recipient' in config.json before running digest.py.")
+        raise SystemExit("Set a real 'digest_recipient' in config.json before running digest.py (README section 5).")
+    if not isinstance(recipient, str) or "@" not in recipient:
+        raise SystemExit(
+            f"'digest_recipient' in config.json must be an email address in quotes, got {recipient!r} "
+            "(README section 5)."
+        )
 
     creds = load_credentials()
 
@@ -300,4 +312,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run_safely("Digest", run)

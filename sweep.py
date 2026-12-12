@@ -28,9 +28,16 @@ only rewritten if at least one rule was actually hit this run, to avoid
 needless diffs on days with no matches. This does not apply to the
 hardcoded Spam Domain check, which has no config.json entry.
 
-Version: 1.0.8
+Version: 1.1.0
 
 Change log:
+  - v1.1.0 (2026-12-12): Each matched rule's own perm_delete is applied
+    (a rule sharing its name with a perm_delete rule could be permanently
+    deleted). A malformed sender domain is logged and skipped by the Spam
+    Domain check; config.json rules still apply. The Spam folder is found
+    by its \\Junk flag. last_hit dates are saved even if the run stops
+    part-way. Anything that stops the run is recorded in errors.log in
+    plain words, so the next digest reports it.
   - v1.0.8 (2026-11-19): Docstring now describes per-rule perm_delete and
     drops reasoning left over from the earlier deletion policy.
   - v1.0.7 (2026-11-19): Fetch with BODY.PEEK[] so scanning Spam no longer
@@ -50,8 +57,7 @@ from common import (
     get_imap_connection,
     parse_message,
     extract_fields,
-    match_message,
-    get_rule_perm_delete,
+    match_rule,
     get_bool_setting,
     email_address,
     trash_message,
@@ -63,7 +69,8 @@ from common import (
     local_date,
     save_config,
     record_rule_hit,
-    SPAM_FOLDER,
+    select_spam_folder,
+    run_safely,
 )
 from domain_check import check_domain_registration
 
@@ -95,13 +102,11 @@ def run():
     config_changed = False
 
     try:
-        status, _ = imap.select(SPAM_FOLDER)
-        if status != "OK":
-            raise RuntimeError(f"Could not select {SPAM_FOLDER} (status={status})")
+        spam_folder = select_spam_folder(imap)
 
         status, data = imap.uid("search", None, "ALL")
         if status != "OK":
-            raise RuntimeError(f"IMAP search failed (status={status})")
+            raise RuntimeError(f"IMAP search of {spam_folder} failed (status={status})")
 
         uids = data[0].split()
         total_count = len(uids)
@@ -136,20 +141,28 @@ def run():
                 logger.warning("Domain check errored unexpectedly for domain '%s': %s", domain, e)
                 registration_status = "unknown"
 
+            if registration_status == "malformed":
+                logger.warning(
+                    "Message UID %s: sender %r has no well-formed domain, so the Spam Domain "
+                    "check skipped it; config.json rules still apply", uid.decode(), fields["from"],
+                )
+
             is_spam_domain = registration_status == "unregistered"
+            rule = None
             if is_spam_domain:
                 matched_rule = SPAM_DOMAIN_RULE_NAME
             else:
-                matched_rule = match_message(fields, rules)
+                rule = match_rule(fields, rules)
+                matched_rule = rule.name if rule else None
 
             if matched_rule:
                 # Spam Domain matches use the global deletion setting. Config
-                # rules go to Trash by default, but permanently delete if that
-                # specific rule has "perm_delete": true.
+                # rules go to Trash by default, but permanently delete if the
+                # rule that matched has "perm_delete": true.
                 if is_spam_domain:
                     should_perm_delete = spam_domain_perm_delete
                 else:
-                    should_perm_delete = get_rule_perm_delete(rules, matched_rule)
+                    should_perm_delete = rule.perm_delete
 
                 if should_perm_delete:
                     deletion_succeeded = permanently_delete_message(imap, uid)
@@ -183,15 +196,21 @@ def run():
                     if record_rule_hit(config, matched_rule, today):
                         config_changed = True
 
-        if config_changed:
-            save_config(config)
-
     finally:
+        # Saved here so last_hit dates survive a run that stops part-way.
+        if config_changed:
+            try:
+                save_config(config)
+            except Exception as e:
+                logger.warning("Could not save last_hit dates to config.json: %s", e)
         try:
             imap.close()
         except Exception:
             pass
-        imap.logout()
+        try:
+            imap.logout()
+        except Exception:
+            pass
 
     print(
         f"[{local_timestamp()}] Sweep v{PROJECT_VERSION} complete: "
@@ -200,4 +219,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run_safely("Sweep", run)
