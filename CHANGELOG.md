@@ -4,6 +4,18 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [1.1.6] — 2026-12-12
+
+The documentation now follows the same layout as the other "My" projects.
+
+### Documentation
+- The README starts with an Overview, then How it works, Safety, Using it (rules, examples, the Spam Domain check, the digest, troubleshooting), Upgrading from MySpammy and Development, and ends with Installation, Disclaimer and License.
+- Setup moved to a new INSTALL.md, in numbered steps, with an Updating section.
+- New DISCLAIMER.md.
+
+### Changed
+- Error messages that point to the documentation now name an INSTALL.md step or a README section, such as "INSTALL.md, step 5" or "the Rules section of README.md", instead of the old README section numbers.
+
 ## [1.1.5] — 2026-12-12
 
 Documentation only. The README has a tagline under the title, "Free, automatic Gmail spam clean-up for Mac", as in the other "My" projects. No change to the scripts.

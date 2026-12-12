@@ -22,9 +22,12 @@ Sends a daily digest email with these sections:
 
 Intended to run once every 24 hours via a scheduled automation, at a fixed time.
 
-Version: 1.1.0
+Version: 1.1.6
 
 Change log:
+  - v1.1.6 (2026-12-12): Messages that point to the documentation now name
+    a step in the new INSTALL.md or a named section of README.md, since the
+    README's numbered setup sections moved to INSTALL.md.
   - v1.1.0 (2026-12-12): Renamed to My Spam Sieve: the digest subject is
     now "My Spam Sieve Digest v..." and its first line "My Spam Sieve v...".
     When Spam holds more than MAX_REMAINING_LISTED messages, the newest are
@@ -261,11 +264,11 @@ def run():
     config = load_config()
     recipient = config.get("digest_recipient")
     if not recipient or recipient == "you@example.com":
-        raise SystemExit("Set a real 'digest_recipient' in config.json before running digest.py (README section 5).")
+        raise SystemExit("Set a real 'digest_recipient' in config.json before running digest.py (INSTALL.md, step 6).")
     if not isinstance(recipient, str) or "@" not in recipient:
         raise SystemExit(
             f"'digest_recipient' in config.json must be an email address in quotes, got {recipient!r} "
-            "(README section 5)."
+            "(INSTALL.md, step 6)."
         )
 
     creds = load_credentials()

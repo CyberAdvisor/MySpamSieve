@@ -8,9 +8,12 @@ Google Cloud Console setup required.
 Used by sweep.py (deletes matching spam) and digest.py (sends the daily
 summary).
 
-Version: 1.1.0
+Version: 1.1.6
 
 Change log:
+  - v1.1.6 (2026-12-12): Messages that point to the documentation now name
+    a step in the new INSTALL.md or a named section of README.md, since the
+    README's numbered setup sections moved to INSTALL.md.
   - v1.1.0 (2026-12-12): Docstring names the project My Spam Sieve.
     Safer config handling: a rule with a missing, empty or non-text
     pattern is skipped (an empty pattern used to match every message), a
@@ -157,7 +160,7 @@ def load_config(path: str = CONFIG_PATH) -> dict:
     if not os.path.exists(path):
         raise UserFacingError(
             f"config.json is missing from {BASE_DIR}. Create it from the example "
-            "(cp config.json.example config.json) -- see README section 5."
+            "(cp config.json.example config.json) -- see INSTALL.md, step 6."
         )
     with open(path, "r", encoding="utf-8") as f:
         try:
@@ -166,17 +169,17 @@ def load_config(path: str = CONFIG_PATH) -> dict:
             raise UserFacingError(
                 f"config.json is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}. "
                 "Fix that spot (a missing comma or quote is the usual cause) -- "
-                "compare with config.json.example and README section 5."
+                "compare with config.json.example and the Rules section of README.md."
             ) from e
     if not isinstance(config, dict):
         raise UserFacingError(
             "config.json must be one { ... } object holding your settings and a "
-            '"rules" list, as in config.json.example -- see README section 5.'
+            '"rules" list, as in config.json.example -- see the Rules section of README.md.'
         )
     if not isinstance(config.get("rules", []), list):
         raise UserFacingError(
             'In config.json, "rules" must be a list in square brackets [ ... ], '
-            "as in config.json.example -- see README section 5."
+            "as in config.json.example -- see the Rules section of README.md."
         )
     return config
 
@@ -275,7 +278,7 @@ def compile_rules(config: dict) -> list[CompiledRule]:
         if not isinstance(rule, dict):
             logger.warning(
                 "Skipping rule #%d in config.json: each rule must be a { ... } object "
-                "like the examples in config.json.example (README section 5)", index,
+                "like the examples in config.json.example (the Rules section of README.md)", index,
             )
             continue
 
@@ -285,7 +288,7 @@ def compile_rules(config: dict) -> list[CompiledRule]:
         if not isinstance(enabled, bool):
             logger.warning(
                 "Rule '%s' is not running: 'enabled' must be true or false without quotes, "
-                "got %r -- treated as disabled. Fix it in config.json (README section 5)",
+                "got %r -- treated as disabled. Fix it in config.json (the Rules section of README.md)",
                 name, enabled,
             )
             continue
@@ -305,7 +308,7 @@ def compile_rules(config: dict) -> list[CompiledRule]:
         if not isinstance(pattern_str, str) or not pattern_str:
             logger.warning(
                 "Skipping rule '%s': 'pattern' must be a non-empty regex in quotes, got %r "
-                "(an empty pattern would match every message). Fix it in config.json (README section 5)",
+                "(an empty pattern would match every message). Fix it in config.json (the Rules section of README.md)",
                 name, pattern_str,
             )
             continue
@@ -314,7 +317,7 @@ def compile_rules(config: dict) -> list[CompiledRule]:
         except re.error as e:
             logger.warning(
                 "Skipping rule '%s': its pattern '%s' is not a valid regex (%s). "
-                "Fix it in config.json (README section 7)", name, pattern_str, e,
+                "Fix it in config.json (the Rule examples section of README.md)", name, pattern_str, e,
             )
             continue
 
@@ -372,7 +375,7 @@ def load_credentials() -> dict:
         raise UserFacingError(
             f"credentials.json is missing from {BASE_DIR}. Create it from the example "
             "(cp credentials.json.example credentials.json) with your Gmail address and "
-            "app password -- see README sections 2 and 4."
+            "app password -- see INSTALL.md, steps 3 and 5."
         )
     with open(CREDENTIALS_PATH, "r", encoding="utf-8") as f:
         try:
@@ -380,7 +383,7 @@ def load_credentials() -> dict:
         except json.JSONDecodeError as e:
             raise UserFacingError(
                 f"credentials.json is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}. "
-                "Compare it with credentials.json.example -- see README section 4."
+                "Compare it with credentials.json.example -- see INSTALL.md, step 5."
             ) from e
 
     if (not isinstance(creds, dict)
@@ -388,7 +391,7 @@ def load_credentials() -> dict:
             or not isinstance(creds.get("app_password"), str) or not creds.get("app_password")):
         raise UserFacingError(
             'credentials.json must contain both "email" and "app_password" as text in quotes, '
-            "as in credentials.json.example -- see README section 4."
+            "as in credentials.json.example -- see INSTALL.md, step 5."
         )
 
     return creds
@@ -449,7 +452,7 @@ def select_spam_folder(imap) -> str:
         raise UserFacingError(
             f"Could not open the Gmail Spam folder ({folder}). Check that IMAP is on in "
             "Gmail settings and that the Spam label is shown in IMAP "
-            "(Settings > Labels > Spam > Show in IMAP) -- see README section 3."
+            "(Settings > Labels > Spam > Show in IMAP) -- see INSTALL.md, step 4."
         )
     return folder
 
@@ -750,7 +753,7 @@ def clear_run_log() -> None:
 
     run.log isn't written by this Python code directly -- it's populated by
     the scheduled Shortcuts' own `>> run.log 2>&1` redirect around each
-    sweep.py/digest.py invocation (see README section 10). Because
+    sweep.py/digest.py invocation (see INSTALL.md, step 8). Because
     that's a plain append with nothing ever resetting it, the file would
     otherwise accumulate one line per run indefinitely.
 
@@ -781,12 +784,12 @@ def describe_failure(error: BaseException) -> str:
         return (
             "Gmail refused the sign-in. Check the email and app password in credentials.json; "
             "if you changed your Google password or revoked the app password, create a new "
-            "one -- see README sections 2 and 4."
+            "one -- see INSTALL.md, steps 3 and 5."
         )
     if isinstance(error, imaplib.IMAP4.error):
         return (
             f"Gmail's mail server reported a problem: {error}. If it mentions IMAP being "
-            "disabled, turn IMAP on in Gmail settings (README section 3); otherwise the next "
+            "disabled, turn IMAP on in Gmail settings (INSTALL.md, step 4); otherwise the next "
             "scheduled run will try again."
         )
     if isinstance(error, smtplib.SMTPException):

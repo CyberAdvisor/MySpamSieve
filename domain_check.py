@@ -18,9 +18,12 @@ v1.1.1 this used socket.gethostbyname(), which on macOS gives the same
 error for "exists, no address" as for "does not exist", so real senders
 could be flagged.)
 
-Version: 1.1.2
+Version: 1.1.6
 
 Change log:
+  - v1.1.6 (2026-12-12): Messages that point to the documentation now name
+    a step in the new INSTALL.md or a named section of README.md, since the
+    README's numbered setup sections moved to INSTALL.md.
   - v1.1.2 (2026-12-12): Only a DNS NXDOMAIN answer now marks a domain as
     nonexistent. The check sends its own DNS query to the Mac's DNS server
     instead of looking up an IPv4 address, so real senders under suffixes
@@ -206,7 +209,7 @@ def _switch_dns_off(reason: str) -> None:
         logger.warning(
             "Spam Domain check is off for the rest of this run: %s. Messages are still "
             "checked by your config.json rules, and the next run tries again. If this "
-            "keeps happening, see README section 6", reason,
+            "keeps happening, see the Spam Domain check section of README.md", reason,
         )
 
 
