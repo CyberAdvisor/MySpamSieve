@@ -4,7 +4,9 @@
 
 My Spam Sieve cleans out your Gmail Spam folder and emails you a daily
 digest, so you only look through Spam when something real may be in it.
-See [CHANGELOG.md](CHANGELOG.md) for what has changed in each version.
+It is part of the "My" family of free utilities from Michael Lines. Unlike
+most of the others, it is not a hosted web app: it runs on your Mac, from
+macOS Shortcuts. See [CHANGELOG.md](CHANGELOG.md) for what has changed in each version.
 
 ## Why this exists
 
@@ -117,9 +119,9 @@ Also set `digest_recipient` to your real email address (it starts as the placeho
 ## 6. Automatic "Spam Domain" check (always runs; deletion type is configurable)
 
 Before any `config.json` rule is checked, `sweep.py` looks up the sender's
-domain via DNS (see `domain_check.py`). If the domain **doesn't resolve at
-all** -- no DNS record exists, or the domain has no dot in it and so can't
-be a real domain to begin with -- the message is deleted -- moved to Trash
+domain via DNS (see `domain_check.py`). If the domain **does not exist** --
+DNS answers "no such domain" (NXDOMAIN), or the domain has no dot in it and
+so can't be a real domain to begin with -- the message is deleted -- moved to Trash
 by default, or permanently deleted if `spam_domain_perm_delete` is `true` --
 and, once the deletion succeeds, logged with the rule name `Spam Domain`.
 `config.json` rules are skipped entirely for that message.
@@ -131,10 +133,18 @@ that's the last two dot-separated labels (e.g. `mail.spam.xyz` becomes
 `com.au`, `net.au`, `co.nz`, and a few others listed in
 `MULTI_PART_SUFFIXES` in `domain_check.py` -- the last three labels are
 kept, so `mail.example.co.uk` is checked as `example.co.uk` rather than
-`co.uk`. **Known limitation:** this is a short hand-maintained list, not
-the full public suffix list. A legitimate sender under a two-part suffix
-that isn't listed could still be checked on the suffix alone and flagged;
-if that happens, add the suffix to `MULTI_PART_SUFFIXES`.
+`co.uk`. This is a short hand-maintained list, not the full public
+suffix list. A suffix that isn't listed is harmless: for a sender at
+`mail.alibaba.com.cn`, the check looks up `com.cn`, which exists, so the
+sender is never flagged. A made-up domain under an unlisted suffix just
+isn't caught by this check; add the suffix to `MULTI_PART_SUFFIXES` if you
+want it to be.
+
+A domain only has to **exist** to pass: it doesn't need a website. A
+company domain used only for email, or one with only IPv6 addresses,
+passes. (Up to v1.1.1 the check looked for an IPv4 website address, so
+such domains, and senders under unlisted suffixes like `com.cn`, could be
+wrongly moved to Trash.)
 
 A sender address that has no well-formed domain -- for example a garbled
 From header like `"x" <a@good.com>; b@c` -- is **not** treated as a Spam
@@ -143,10 +153,17 @@ the message goes on to normal `config.json` rule matching. A trailing dot
 is ignored (`gmail.com.` is checked as `gmail.com`), and international
 domains are checked in their standard ASCII (punycode) form.
 
-Before a "this domain doesn't exist" answer is believed, the check makes
-sure DNS itself is working by looking up domains that always exist
-(`example.com`, `iana.org`). If those fail too, the answer is treated as
-inconclusive, so a DNS outage during a sweep can't delete anything.
+The check sends its DNS questions straight to the DNS server your Mac
+uses, as listed in `/etc/resolv.conf`. Before a "this domain doesn't
+exist" answer is believed, it makes sure DNS is working by looking up
+domains that always exist (`example.com`, `iana.org`). If those fail too,
+the answer is treated as inconclusive, so a DNS outage during a sweep
+can't delete anything. If no DNS server is listed, or the server stops
+answering, the check switches itself off for the rest of that run and
+says so in `errors.log` (and so in the digest): "Spam Domain check is off
+for the rest of this run". Your `config.json` rules keep running. If that
+message appears in every digest, check this Mac's network settings: a VPN
+or DNS filter that blocks direct DNS questions can cause it.
 
 Domain check results are cached for the duration of a single `sweep.py`
 run (many spam messages in one run often share a sender domain), so a
@@ -172,7 +189,7 @@ An invalid value (anything that isn't `true`/`false`) is treated as
 setting.
 
 It exists because a `From:` header referencing a domain that doesn't
-resolve at all is close to unambiguous evidence of spam -- no real sender
+exist at all is close to unambiguous evidence of spam -- no real sender
 uses a domain that doesn't exist -- and testing showed it catches the
 large majority of "made up domain" spam that regex rules alone struggle
 to catch reliably.
@@ -181,18 +198,12 @@ This originally used RDAP (the structured WHOIS replacement) instead of
 DNS, but RDAP required a slow HTTP round trip per domain and was subject
 to rate limiting that occasionally caused real spam to be missed on one
 sweep pass. Comparing DNS results against RDAP's verdict across 50 real
-spam messages showed zero disagreements, so the check now uses plain DNS
-resolution instead -- standard library only, no rate limits, and much
-faster.
+spam messages showed zero disagreements, so the check now uses DNS
+instead -- standard library only, no rate limits, and much faster.
 
-**Known limitation:** a domain can be legitimately registered and used
-purely for email while having no DNS A record at all (e.g. a company that
-sends mail from a domain but hosts no website on it). Such a domain would
-show as "doesn't resolve" here even though it's completely real. This
-tradeoff was accepted after the empirical comparison above showed no
-disagreements in practice, but it's worth knowing about if you ever see
-an unexpected deletion -- and is exactly why `spam_domain_perm_delete`
-defaults to `false` (Trash, recoverable) rather than `true`.
+`spam_domain_perm_delete` defaults to `false` (Trash, recoverable) so
+that if this check ever does catch a real sender, the message can still
+be recovered for 30 days.
 
 **Safety property:** if the DNS check is inconclusive for any reason, the
 message is **not** flagged as spam on that basis. It falls through to
@@ -446,5 +457,5 @@ rather than the whole day's accumulated sweep history.
 - `sweep.py`, `digest.py`, and `debug_spam.py` fetch messages without marking them as read, so reading Spam never changes a message's read/unread state.
 - A rule with an invalid `field`, a missing, empty or unparseable `pattern`, or an `enabled` value other than `true`/`false` is skipped and logged to `errors.log`, not silently ignored, run anyway, or crash-inducing.
 - `sweep.py`, `digest.py` and `debug_spam.py` find the Spam folder by Gmail's own Spam marker, so accounts whose folders are called `[Google Mail]/...` work too.
-- The hardcoded Spam Domain check (see section 6) only ever deletes on an explicit "this domain doesn't resolve" result while DNS is known to be working -- a failed or inconclusive check, or a malformed sender address, never triggers a deletion by itself.
+- The hardcoded Spam Domain check (see section 6) only ever deletes when DNS explicitly answers "this domain does not exist" (NXDOMAIN) while DNS is known to be working -- a failed or inconclusive check, or a malformed sender address, never triggers a deletion by itself.
 - `credentials.json` grants mail access to your account -- keep it out of version control (see `.gitignore`) and revoke the app password from your Google account if it's ever exposed.

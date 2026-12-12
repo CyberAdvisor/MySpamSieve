@@ -4,8 +4,8 @@ enabled rule in config.json. Intended to run once a day via a scheduled
 automation.
 
 Before config.json rules are checked at all, every message's sender domain
-is checked via DNS: if the domain is confirmed NOT to resolve (no A record
-at all, or the domain has no dot and so can't be a real domain), the
+is checked via DNS: if DNS confirms the domain does not exist (NXDOMAIN),
+or the domain has no dot and so can't be a real domain, the
 message is hardcoded-flagged as "Spam Domain". Whether that match moves the
 message to Trash or permanently deletes it is controlled by
 config.json's spam_domain_perm_delete setting, which defaults to Trash. If
@@ -28,9 +28,11 @@ only rewritten if at least one rule was actually hit this run, to avoid
 needless diffs on days with no matches. This does not apply to the
 hardcoded Spam Domain check, which has no config.json entry.
 
-Version: 1.1.0
+Version: 1.1.2
 
 Change log:
+  - v1.1.2 (2026-12-12): Docstring and comments describe the Spam Domain
+    check's new rule: only a DNS "does not exist" (NXDOMAIN) answer counts.
   - v1.1.0 (2026-12-12): Each matched rule's own perm_delete is applied
     (a rule sharing its name with a perm_delete rule could be permanently
     deleted). A malformed sender domain is logged and skipped by the Spam
@@ -131,7 +133,7 @@ def run():
                 continue
 
             # Hardcoded check first, ahead of any config.json rule. Only an
-            # explicit "unregistered" result (domain doesn't resolve) counts
+            # explicit "unregistered" result (domain does not exist) counts
             # -- "unknown" (check failed for any other reason) falls through
             # to normal rule matching below rather than being treated as spam.
             domain = sender_domain(fields["from"])

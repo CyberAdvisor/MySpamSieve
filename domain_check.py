@@ -8,22 +8,26 @@ registered. RDAP required an HTTP round trip per domain, was subject to
 rate limiting from the public rdap.org bootstrap redirector (causing real
 spam to occasionally be missed on one sweep pass), and was slower overall.
 
-This module uses plain DNS resolution (A records) instead -- standard
-library only, no HTTP, no rate limits, typically well under 100ms per
-check versus RDAP's multi-second lookups. This was validated by comparing
-DNS results against RDAP's verdict across 50 real spam messages with zero
-disagreements before switching over.
+This module asks DNS instead, using only the standard library: it sends a
+small DNS query straight to this Mac's DNS server (listed in
+/etc/resolv.conf) and reads the answer code. Only an explicit NXDOMAIN
+("this name does not exist") counts as a nonexistent domain. A domain that
+exists but has no website address -- one used only for email, or a public
+suffix such as com.cn -- answers "exists" and is never flagged. (Up to
+v1.1.1 this used socket.gethostbyname(), which on macOS gives the same
+error for "exists, no address" as for "does not exist", so real senders
+could be flagged.)
 
-CAVEAT worth knowing: a domain can be legitimately registered and actively
-used for email while having NO A record at all (e.g. a company that sends
-mail from a domain but hosts no website on it). Such a domain would show
-as "does not resolve" here even though it's completely real. This is a
-known tradeoff, accepted after the empirical comparison above showed no
-disagreements in practice for the spam actually being seen.
-
-Version: 1.1.0
+Version: 1.1.2
 
 Change log:
+  - v1.1.2 (2026-12-12): Only a DNS NXDOMAIN answer now marks a domain as
+    nonexistent. The check sends its own DNS query to the Mac's DNS server
+    instead of looking up an IPv4 address, so real senders under suffixes
+    missing from MULTI_PART_SUFFIXES (com.cn, co.in, com.sg, ...), domains
+    used only for email, and IPv6-only domains are no longer flagged. If
+    no DNS server is listed, or DNS stops answering, the check is switched
+    off for the rest of the run with a plain-words warning in errors.log.
   - v1.1.0 (2026-12-12): A sender domain that isn't a well-formed domain name
     (e.g. 'good.com>; b@c' from a garbled From header) now gets the new
     "malformed" verdict, which never triggers deletion, instead of being
@@ -42,26 +46,42 @@ Change log:
   - v1.0.4 (2026-08-17): Treat resolver failures other than an explicit
     no-such-name result as inconclusive so they cannot trigger deletion.
 """
+import os
 import re
 import socket
+import struct
 from typing import Optional
+
+from common import logger
 
 # One DNS label: letters, digits and hyphens, 1-63 long, no hyphen at
 # either end. Matched against the lowercased, punycode (ASCII) form.
 _LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
-# Domains that always resolve. If none of them resolves either, a "does not
-# exist" answer means the resolver is failing, not that the domain is fake.
+# Domains that always exist. If DNS doesn't confirm at least one of them,
+# a "does not exist" answer can't be trusted.
 RESOLVER_CHECK_DOMAINS = ("example.com", "iana.org")
 
+# Where macOS lists the DNS server(s) it is using.
+RESOLV_CONF_PATH = "/etc/resolv.conf"
+
+DNS_PORT = 53
+DNS_TIMEOUT_SECONDS = 2.0
+MAX_NAMESERVERS = 3
+# After this many lookups in a row get no usable answer, DNS is treated as
+# down and the check is switched off for the rest of the run, so a sweep
+# doesn't spend minutes waiting on a dead DNS server.
+MAX_INCONCLUSIVE_IN_A_ROW = 3
+
+RCODE_NOERROR = 0
+RCODE_NXDOMAIN = 3
 
 # Common two-label public suffixes under which the registrable domain is
-# three labels long (e.g. example.co.uk). Checking only the last two labels
-# for these would look up the suffix itself (co.uk), which has no A record
-# and would wrongly flag every legitimate sender under it as a Spam Domain.
-# A deliberately short, hand-maintained list rather than the full public
-# suffix list -- extend it if a legitimate sender under another two-part
-# suffix is ever caught.
+# three labels long (e.g. example.co.uk). For these, the check looks up
+# example.co.uk rather than co.uk, so a made-up domain under them is still
+# caught. A suffix missing from this list is harmless: the check then looks
+# up the suffix itself (e.g. com.cn), which exists, so the sender is never
+# flagged -- a made-up domain under it just isn't caught by this check.
 MULTI_PART_SUFFIXES = {
     "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk",
     "com.au", "net.au", "org.au", "edu.au", "gov.au", "id.au",
@@ -94,11 +114,6 @@ def normalize_domain(domain: str) -> Optional[str]:
     return domain
 
 
-def resolver_is_working() -> bool:
-    """True if at least one always-resolvable domain resolves right now."""
-    return any(dns_resolves(d) is True for d in RESOLVER_CHECK_DOMAINS)
-
-
 def registrable_domain(domain: str) -> str:
     """Best-effort guess at the registrable domain.
 
@@ -117,56 +132,126 @@ def registrable_domain(domain: str) -> str:
     return ".".join(parts[-2:])
 
 
-def dns_resolves(domain: str) -> Optional[bool]:
-    """Check whether a domain has any DNS A record, using only the
-    standard library (socket.gethostbyname).
+# ---------------------------------------------------------------------------
+# A minimal DNS client (standard library only)
+# ---------------------------------------------------------------------------
 
-    Returns True if it resolves, False only when the resolver explicitly
-    reports that the name does not exist, or None if the check itself was
-    inconclusive for some other reason (including a temporary resolver
-    failure).
-    """
-    if not domain:
-        return None
+def system_nameservers(path: str = RESOLV_CONF_PATH) -> list[str]:
+    """Return the DNS server addresses listed in /etc/resolv.conf, or []
+    if the file is missing or lists none."""
+    servers = []
     try:
-        socket.gethostbyname(domain)
-        return True
-    except socket.gaierror as error:
-        # gethostbyname() reports several address-resolution failures as
-        # gaierror. Only EAI_NONAME is a definitive "name does not exist"
-        # answer; EAI_AGAIN and other values can be transient or otherwise
-        # inconclusive and must not become a deletion signal.
-        no_name_errors = {socket.EAI_NONAME}
-        no_data = getattr(socket, "EAI_NODATA", None)
-        if no_data is not None:
-            no_name_errors.add(no_data)
-        return False if error.errno in no_name_errors else None
-    except Exception:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] == "nameserver":
+                    servers.append(parts[1])
+    except OSError:
+        return []
+    return servers[:MAX_NAMESERVERS]
+
+
+def _build_question(name: str) -> bytes:
+    """DNS question section for an A/IN query of name (ASCII, no
+    trailing dot)."""
+    labels = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split("."))
+    return labels + b"\x00" + struct.pack(">HH", 1, 1)
+
+
+def query_rcode(server: str, name: str) -> Optional[int]:
+    """Ask one DNS server about name; return the reply's RCODE (0 =
+    NOERROR, the name exists; 3 = NXDOMAIN, it does not), or None if no
+    matching reply arrived in time."""
+    try:
+        infos = socket.getaddrinfo(server, DNS_PORT, type=socket.SOCK_DGRAM)
+    except (socket.gaierror, OSError):
         return None
+    if not infos:
+        return None
+    family, socktype, proto, _, address = infos[0]
+
+    query_id = int.from_bytes(os.urandom(2), "big")
+    question = _build_question(name)
+    # Header: id, flags (recursion desired), 1 question, 0 other records.
+    packet = struct.pack(">HHHHHH", query_id, 0x0100, 1, 0, 0, 0) + question
+
+    try:
+        with socket.socket(family, socktype, proto) as sock:
+            sock.settimeout(DNS_TIMEOUT_SECONDS)
+            sock.connect(address)
+            sock.send(packet)
+            for _ in range(5):  # ignore a few stray or mismatched replies
+                reply = sock.recv(4096)
+                if len(reply) < 12 + len(question):
+                    continue
+                reply_id, flags = struct.unpack(">HH", reply[:4])
+                is_response = bool(flags & 0x8000)
+                same_question = reply[12:12 + len(question)].lower() == question.lower()
+                if reply_id == query_id and is_response and same_question:
+                    return flags & 0x000F
+    except (socket.timeout, OSError):
+        return None
+    return None
 
 
-# Per-run cache: many spam messages in one sweep often share a domain.
+# Per-run state: many spam messages in one sweep often share a domain, and
+# a DNS outage only needs reporting once.
 _domain_status_cache = {}
+_dns_state = {"off_reason": None, "inconclusive_in_a_row": 0}
+
+
+def _switch_dns_off(reason: str) -> None:
+    if _dns_state["off_reason"] is None:
+        _dns_state["off_reason"] = reason
+        logger.warning(
+            "Spam Domain check is off for the rest of this run: %s. Messages are still "
+            "checked by your config.json rules, and the next run tries again. If this "
+            "keeps happening, see README section 6", reason,
+        )
+
+
+def dns_name_exists(name: str) -> Optional[bool]:
+    """True if DNS says name exists (NOERROR, with or without addresses),
+    False if it says name does not exist (NXDOMAIN), or None if there was
+    no usable answer -- never treated as a spam signal."""
+    if not name or _dns_state["off_reason"]:
+        return None
+    servers = system_nameservers()
+    if not servers:
+        _switch_dns_off(f"no DNS server is listed in {RESOLV_CONF_PATH}")
+        return None
+    for server in servers:
+        rcode = query_rcode(server, name)
+        if rcode in (RCODE_NOERROR, RCODE_NXDOMAIN):
+            _dns_state["inconclusive_in_a_row"] = 0
+            return rcode == RCODE_NOERROR
+    _dns_state["inconclusive_in_a_row"] += 1
+    if _dns_state["inconclusive_in_a_row"] >= MAX_INCONCLUSIVE_IN_A_ROW:
+        _switch_dns_off(f"the DNS server ({', '.join(servers)}) stopped answering")
+    return None
+
+
+def resolver_is_working() -> bool:
+    """True if DNS confirms at least one always-existing domain."""
+    return any(dns_name_exists(d) is True for d in RESOLVER_CHECK_DOMAINS)
 
 
 def check_domain_registration(domain: str) -> str:
-    """Check whether a domain is real, via DNS resolution.
+    """Check whether a sender domain exists, via DNS.
 
     Returns one of:
       - "malformed"    -- not a well-formed domain name (see
                            normalize_domain()) -- never a spam signal
-      - "registered"   -- the domain resolves (has at least one A record)
+      - "registered"   -- DNS says the domain exists (whether or not it
+                           has a website address)
       - "unregistered" -- either the domain has no dot at all (e.g.
                            'zdmcWfwdOzmoE', structurally invalid -- no
-                           real domain has zero dots) or DNS confirms no
-                           such host exists
-      - "unknown"       -- the check was inconclusive for some other
-                           reason, including a DNS resolver that isn't
-                           working -- never treated as a spam signal
+                           real domain has zero dots) or DNS answers
+                           NXDOMAIN while known domains are confirmed
+      - "unknown"       -- no usable DNS answer (DNS down, no DNS server
+                           listed, timeouts) -- never a spam signal
 
-    This distinction matters for deletion decisions: only a confirmed
-    nonexistent domain is real evidence of spam. An inconclusive result
-    must NOT be treated as a spam signal.
+    Only "unregistered" may lead to a deletion.
     """
     if not domain:
         return "unknown"
@@ -176,25 +261,25 @@ def check_domain_registration(domain: str) -> str:
     reg_domain = registrable_domain(normalized)
 
     if "." not in reg_domain:
-        # No dot anywhere -- structurally cannot be a real, resolvable
-        # internet domain (every real domain is at least label.tld).
+        # No dot anywhere -- structurally cannot be a real internet
+        # domain (every real domain is at least label.tld).
         return "unregistered"
 
     if reg_domain in _domain_status_cache:
         return _domain_status_cache[reg_domain]
 
-    resolves = dns_resolves(reg_domain)
-    if resolves is True:
+    exists = dns_name_exists(reg_domain)
+    if exists is True:
         status = "registered"
-    elif resolves is False:
-        # On macOS a failing resolver can also answer "no such name", so
-        # only believe it if known domains still resolve. If they don't,
-        # say "unknown" and don't cache it -- the next lookup tries again.
+    elif exists is False:
+        # Only believe "does not exist" if DNS still confirms domains that
+        # always exist. If it doesn't, say "unknown" and don't cache it.
         if not resolver_is_working():
             return "unknown"
         status = "unregistered"
     else:
-        status = "unknown"
+        # Not cached: a later message may get an answer.
+        return "unknown"
 
     _domain_status_cache[reg_domain] = status
     return status

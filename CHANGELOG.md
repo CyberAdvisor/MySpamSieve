@@ -4,6 +4,15 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [1.1.2] — 2026-12-12
+
+### Safety fix
+- **The Spam Domain check no longer moves real mail to Trash.** It now deletes only when DNS answers that a sender's domain does not exist. Up to 1.1.1 it looked for a website address, so these real senders could be moved to Trash: senders under country suffixes missing from its list (such as `com.cn`, `co.in`, `com.sg`, `co.kr`, `com.hk` and `gov.in`), domains used only for email, and domains with only IPv6 addresses.
+- If DNS can't be reached, the check switches itself off for that run and says so in the digest. Your `config.json` rules keep running.
+
+### Documentation
+- The README says My Spam Sieve is part of the "My" family of free utilities from Michael Lines.
+
 ## [1.1.1] — 2026-12-12
 
 Documentation only. The change log has moved from the README into this file, as in the other "My" projects. No change to the scripts.
