@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy folder, before 1.1.0) are documented here.
+
+---
+
+## [1.1.1] — 2026-12-12
+
+Documentation only. The change log has moved from the README into this file, as in the other "My" projects. No change to the scripts.
+
+## [1.1.0] — 2026-12-12
+
+Renamed **My Spam Sieve**, with a new logo. The digest email now reads "My Spam Sieve" in its subject and first line, and the project folder, GitHub repository and Shortcuts paths are now `MySpamSieve`. **Existing setups:** follow "Upgrading from MySpammy (v1.0.x)" in section 9 of the README.
+
+### Safety fixes
+- A rule with a missing or empty `pattern` is now skipped and reported. It used to match, and delete, every message.
+- `"enabled": "false"` in quotes now disables a rule instead of running it.
+- Each rule's own `perm_delete` is applied, even when two rules share a name.
+- A garbled sender address, a trailing dot (`gmail.com.`) or a DNS outage can no longer cause a Spam Domain deletion.
+
+### Reliability
+- The Spam folder is found automatically, including on `[Google Mail]/Spam` accounts.
+- One unreadable `log.jsonl` line no longer stops the digest.
+- `config.json` is saved safely, so a crash mid-save can't break it.
+- Anything that stops a run is reported, in plain words, in the next digest's Errors section.
+- When Spam holds more than 200 messages, the digest lists the newest 200.
+
+## [1.0.9] — 2026-11-19
+
+`config.json.example` and the README rule examples now include a disabled sample `deep_subdomain_sender` rule that flags sender domains with unusually many subdomain levels.
+
+## [1.0.8] — 2026-11-19
+
+Documentation-only release: README setup steps, Spam Domain wording, file table, and change log history corrected; code docstrings and `requirements.txt` brought in line with current behavior.
+
+## [1.0.7] — 2026-11-19
+
+Senders under common two-part country suffixes (`co.uk`, `com.au`, etc.) are now DNS-checked on the correct domain instead of the suffix itself. Permanent deletion now removes only the matched message. Scanning Spam no longer marks messages as read. The digest's Remaining count shows the true total, errors logged during a digest run carry over to the next digest, and `rule_deleted_summary_only` is validated as `true`/`false`. Removed the unused `state.json`.
+
+## [1.0.6] — 2026-11-19
+
+`__pycache__/` is now gitignored so Python bytecode caches created when the scripts run are never committed.
+
+## [1.0.5] — 2026-08-17
+
+Deletion records, error logs, sweep completion lines, and digest email subjects and bodies now identify the running version.
+
+## [1.0.4] — 2026-08-17
+
+Spam Domain matches now honor `spam_domain_perm_delete`, which defaults to recoverable Trash moves. DNS resolver failures are now treated as inconclusive unless the resolver explicitly reports that the domain does not exist.
+
+## [1.0.3] — 2026-08-17
+
+Consolidated to a single project folder (`~/Documents/Projects/MySpammy`); removed the separate runtime/development copies.
+
+## [1.0.2] — 2026-08-17
+
+Replaced Lingon scheduling with daily macOS Shortcuts automations.
+
+## [1.0.1] — 2026-08-13
+
+Removed unused code (`rules_need_body()`) and documented the DNS check's limitations.
