@@ -4,6 +4,12 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.5] — 2026-12-17
+
+### Changed
+- Home follows each rule's own switch, as the digest does. A rule's messages are listed only if it's on; otherwise Home shows how many it caught. Messages you moved with **Trash it** are still listed.
+- The switch is now called **List each message**, because it covers Home as well as the digest.
+
 ## [2.0.4] — 2026-12-17
 
 ### Changed

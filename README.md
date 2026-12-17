@@ -19,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.4
+- **Version:** 2.0.5
 
 ---
 
@@ -65,7 +65,7 @@ cd ~/Documents/Projects/MySpamSieve && python3 panel.py
 
 - **Sweep now** cleans your accounts straight away. **Send digest now** emails the digest. Each digest covers only what's new since the last one, however it was sent.
 - While a sweep runs, the lists of messages are hidden. They come back with the final results, once what's left has been read.
-- **Deleted since the last digest** lists what each rule caught. Mail from nonexistent domains is only counted.
+- **Deleted since the last digest** counts what each rule caught, and lists the messages of rules whose **List each message** switch is on, as the digest does. What you moved with **Trash it** is always listed. Mail from nonexistent domains is only counted.
 - **Still in Spam and Junk** lists what's left. **Trash it** moves one message to Trash. **Make a rule** starts a rule from that message. If a message is real, move it to your Inbox in your mail app.
 - **Problems** shows anything that went wrong, and what to do about it.
 
@@ -82,7 +82,7 @@ Rules are used in the order shown, on both accounts. The first one that matches 
   - **is the address:** the email address is exactly that, whatever name comes with it.
   - **matches pattern:** a regular expression (Python's kind), found anywhere in the field.
 - **Try it** shows which messages now in Spam and Junk the rule would catch. Nothing is deleted.
-- **List each message in the digest:** on, the digest shows the sender and subject of everything the rule catches. Off, it shows only a count.
+- **List each message:** on, Home and the digest show the sender and subject of everything the rule catches. Off, they show only a count. Saving the change updates Home straight away, for mail already caught too.
 - **Total caught** and **Last** show how many messages the rule has caught, counted from the first sweep with 2.0, and the date of the latest.
 
 From, To and Subject are checked as you see them as well as in their original form, so a subject split over two lines or padded with odd spaces is still caught. A rule whose pattern takes too long to check is left out for the rest of that run and reported.
@@ -193,7 +193,7 @@ The email lists, in this order:
 
 - **Errors since last digest:** everything that went wrong, and whether a daily run was missed.
 - **Remaining:** what's still in Spam and Junk. At most 200 for each account, the newest, are listed. iCloud messages are marked; the others are Gmail.
-- **Rule Trashed:** each message caught by a rule whose **List each message in the digest** switch is on.
+- **Rule Trashed:** each message caught by a rule whose **List each message** switch is on.
 - **Rule Trashed, count only:** how many each of the other rules caught.
 - **Trashed by you:** what you moved with **Trash it**, if anything.
 - **DNS Trashed** or **DNS Deleted:** the number of messages from nonexistent domains.

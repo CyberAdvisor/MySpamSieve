@@ -162,8 +162,9 @@ class Panel(pretend.Case):
         state = self.ran("sweep")
         self.assertEqual((state["finished"]["ok"], state["finished"]["text"]), (True, "Sweep finished: 4 messages deleted."))
         self.assertEqual({g["why"]: (g["count"], g["note"], len(g["mail"])) for g in state["deleted"]},
-                         {"Your rule: Prize": (2, "", 2), "The sender's domain doesn't exist": (2, "2 deleted permanently", 0)})
+                         {"Your rule: Prize": (2, "", 0), "The sender's domain doesn't exist": (2, "2 deleted permanently", 0)})
         self.assertNotIn("Nowhere", json.dumps(state["deleted"]))
+        self.assertNotIn("prize 1", json.dumps(state["deleted"]))
         state = self.read()
         self.assertEqual([f["total"] for f in state["left"]["folders"]], [1, 1])
         self.assertEqual(state["left"]["folders"][0]["mail"][0]["subject"], HOSTILE)
@@ -187,6 +188,20 @@ class Panel(pretend.Case):
         self.assertTrue(any(s["settling"] for s in seen))
         self.assertEqual([f["total"] for f in seen[-1]["left"]["folders"]], [1, 1])  # never the list from before the sweep
         self.assertFalse(self.ran("digest")["settling"])
+
+    def test_home_lists_what_the_digest_would(self):
+        self.open()
+        self.ran("sweep")
+        state = self.read()
+        shown = lambda s: {g["why"]: (g["count"], [m["subject"] for m in g["mail"]]) for g in s["deleted"] if g["mail"] or "rule" in g["why"]}
+        self.assertEqual(shown(state), {"Your rule: Prize": (2, [])})
+        mark = state["left"]["folders"][0]["mail"][0]["id"]
+        self.assertEqual(self.ask("trash", {"id": mark})[0], 200)
+        rule_now = {k: state["rules"][0][k] for k in ("on", "all", "except")}
+        for name, listed, mail in (("Prize", True, ["prize 1", "prize 1"]), ("Prize", False, []), ("Renamed", True, [])):
+            code, answer = self.ask("rule/save", {"revision": self.state()["revision"], "index": 0, "rule": {**rule_now, "name": name, "listed": listed}})
+            self.assertEqual(code, 200, answer)
+            self.assertEqual(shown(answer["state"]), {"Your rule: Prize": (2, mail), panel.TRASHED_BY_YOU: (1, [HOSTILE])})
 
     def test_trouble_is_shown_and_clears_once_fixed(self):
         self.open(passwords={**PASSWORDS, "me@icloud.example": "wrong"})

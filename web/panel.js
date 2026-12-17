@@ -189,7 +189,7 @@ function editor() {
     h('label', { class: 'field' }, 'Name', h('input', { id: 'name', value: r.name, autocomplete: 'off', maxlength: 100, oninput: (e) => { r.name = e.target.value; } })),
     h('div', { class: 'stack' }, h('strong', null, 'Move mail to Trash when all of these are true'), conditions('all', 'Condition'), h('div', null, button('add-all', 'Add a condition', () => { r.all.push(blank()); ui.tried = null; draw(); }, 'link'))),
     h('div', { class: 'stack' }, h('strong', null, 'Except when any of these is true'), r.except.length ? conditions('except', 'Exception') : quiet('No exceptions.'), h('div', null, button('add-except', 'Add an exception', () => { r.except.push(blank()); ui.tried = null; draw(); }, 'link'))),
-    h('div', { class: 'line last' }, onOff('listed', r.listed, 'List each message in the digest', () => { r.listed = !r.listed; draw(); }), h('div', { class: 'words' }, h('strong', null, 'List each message in the digest'), h('div', { class: 'quiet' }, r.listed ? 'On: the digest shows the sender and subject of everything this rule catches.' : 'Off: the digest shows only how many it caught.'))),
+    h('div', { class: 'line last' }, onOff('listed', r.listed, 'List each message', () => { r.listed = !r.listed; draw(); }), h('div', { class: 'words' }, h('strong', null, 'List each message'), h('div', { class: 'quiet' }, r.listed ? 'On: Home and the digest show the sender and subject of everything this rule catches.' : 'Off: Home and the digest show only how many it caught.'))),
     errorLine(),
     t ? h('div', { class: 'white', role: 'status', id: 'tried' }, h('strong', null, t.caught.length ? `This rule would catch ${t.caught.length} of the ${plural(t.total, 'message')} now in Spam and Junk` : t.total ? `This rule catches none of the ${plural(t.total, 'message')} now in Spam and Junk` : 'There’s nothing in Spam and Junk to try it on'),
       t.caught.length ? h('ul', null, t.caught.slice(0, 50).map((m) => h('li', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from}`)))) : null, t.caught.length > 50 ? quiet('The first 50 are shown.') : null,
@@ -210,7 +210,7 @@ function rules() {
       ui.edit ? quiet('Save or cancel the rule above to see and change the others.') : data.rules.map((r, n) => h('div', { class: 'line' },
         r.broken ? null : onOff('on-' + n, r.on, `${r.name}: on`, () => change('rule/switch', n, { on: !r.on })),
         h('div', { class: 'words' }, h('strong', null, r.name), r.broken ? null : h('div', null, sentence(r)), r.problem ? h('div', { class: 'problem' }, r.problem) : null,
-          r.broken ? null : h('div', { class: 'quiet' }, `Digest: ${r.listed ? 'lists each message' : 'count only'} · Total caught: ${r.total}, Last: ${r.hit ? r.hit.slice(2) : 'never'}`)),
+          r.broken ? null : h('div', { class: 'quiet' }, `${r.listed ? 'Lists each message' : 'Count only'} · Total caught: ${r.total}, Last: ${r.hit ? r.hit.slice(2) : 'never'}`)),
         ui.remove === n ? h('div', { class: 'buttons' }, button('really-' + n, 'Delete this rule', async () => { ui.remove = -1; await change('rule/delete', n); }, 'danger'), button('keep-' + n, 'Keep it', () => { ui.remove = -1; draw(); }))
           : h('div', { class: 'buttons' }, button('up-' + n, '↑', () => change('rule/move', n, { to: n - 1 }), null, { 'aria-label': `Move ${r.name} up`, disabled: Boolean(busy) || n === 0 }), button('down-' + n, '↓', () => change('rule/move', n, { to: n + 1 }), null, { 'aria-label': `Move ${r.name} down`, disabled: Boolean(busy) || n === last }),
             r.broken ? null : button('edit-' + n, 'Edit', () => edit(r, n, ''), null, { 'aria-label': `Edit ${r.name}` }), button('delete-' + n, 'Delete', () => { ui.remove = n; draw(); document.getElementById('keep-' + n)?.focus(); }, null, { 'aria-label': `Delete ${r.name}` }))))),
@@ -240,7 +240,7 @@ function settings() {
       h('div', { class: 'words' }, h('strong', null, 'Delete permanently when the sender’s domain doesn’t exist'), h('div', { class: 'quiet' }, `${data.forever ? 'On: this mail can’t be recovered.' : 'Off: this mail goes to Trash.'} Mail your rules catch always goes to Trash.`))), ui.errorAt === 'forever' ? errorLine() : null),
     h('section', { class: 'card' }, h('h2', null, 'Digest'), h('div', { class: 'fields' }, h('label', { class: 'field' }, 'Send it to', h('input', { id: 'recipient', type: 'email', value: ui.recipient, autocomplete: 'off', oninput: (e) => { ui.recipient = e.target.value; } })),
       button('save-recipient', 'Save', async () => { ui.errorAt = 'digest'; if (await act('recipient', { address: ui.recipient })) { ui.recipient = null; draw(); } })), ui.errorAt === 'digest' ? errorLine() : null,
-    quiet('It shows a count for each rule. To list a rule’s messages too, edit the rule. Home lists them until the digest is sent. Mail from domains that don’t exist is only ever counted.')),
+    quiet('It shows a count for each rule. To list a rule’s messages too in the digest and on Home, edit the rule. Mail from domains that don’t exist is only ever counted.')),
     h('section', { class: 'card' }, h('h2', null, 'Daily run'), h('p', null, 'The time is set in the Shortcuts app: open Automation and choose the Spam Sieve one. It sweeps, then sends the digest.'), quiet(`Last daily run: ${data.daily || 'not yet'}.`)),
   ];
 }

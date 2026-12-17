@@ -16,6 +16,8 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 2.0.0
 
 Change log:
+  - v2.0.5 (2026-12-17): What a rule caught is listed only if the rule's own switch is on,
+    as in the digest. Otherwise it's only counted.
   - v2.0.4 (2026-12-17): Tells the page when a sweep's results aren't all in yet, so it
     can keep the messages hidden until they are.
   - v2.0.3 (2026-12-17): The version is on every screen, linked to the README.
@@ -38,6 +40,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from datetime import datetime, timezone
 
 import accounts
@@ -230,21 +233,30 @@ def _problem(line: str) -> dict:
     return {"at": found.group(1), "text": found.group(2)} if found else {"at": None, "text": line}
 
 
-def _deleted() -> list:
+def _deleted(config: dict) -> list:
     """What's been deleted since the last digest, grouped by why. Mail from
     domains that don't exist is only counted, as in the digest: it's mostly
-    obscene, so none of its words go to the page."""
+    obscene, so none of its words go to the page. A rule's messages are only
+    sent to the page if its switch is on, as in the digest."""
+    listed = digest.rules_listed(config)
     groups: dict = {}
+    total: Counter = Counter()
     counts = {"permanent": 0, "trash": 0}
     for e in common.read_log_entries()[0]:
         forever = e.get("deletion_type") == "permanent"
         if digest.by_domain(e):
             counts["permanent" if forever else "trash"] += 1
             continue
-        groups.setdefault(TRASHED_BY_YOU if e.get("check") == "hand" else f"Your rule: {printable(e.get('matched_rule'))}", []).append({
+        rule, by_hand = printable(e.get("matched_rule")), e.get("check") == "hand"
+        why = TRASHED_BY_YOU if by_hand else f"Your rule: {rule}"
+        total[why] += 1
+        mail = groups.setdefault(why, [])
+        if not by_hand and rule not in listed:
+            continue
+        mail.append({
             "from": printable(e.get("from")), "subject": printable(e.get("subject")) or "(no subject)",
             "account": LABELS.get(e.get("account", "gmail"), "?"), "forever": forever})
-    shown = [{"why": why, "count": len(mail), "note": "", "mail": mail[::-1][:200]} for why, mail in groups.items()]
+    shown = [{"why": why, "count": total[why], "note": "", "mail": mail[::-1][:200]} for why, mail in groups.items()]
     if any(counts.values()):
         note = ", ".join(f"{n} {words}" for n, words in ((counts["permanent"], "deleted permanently"), (counts["trash"], "in Trash")) if n)
         shown.insert(0, {"why": "The sender's domain doesn't exist", "count": sum(counts.values()), "note": note, "mail": []})
@@ -285,7 +297,7 @@ def state() -> dict:
         "recipient": recipient if isinstance(recipient, str) and recipient != "you@example.com" else "",
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
         "missed": daily.missed_since(datetime.now(timezone.utc)), "problems": [_problem(x) for x in common.read_error_log()][-100:][::-1],
-        "deleted": _deleted(), "left": _left(), "running": running, "finished": finished, "settling": settling,
+        "deleted": _deleted(config), "left": _left(), "running": running, "finished": finished, "settling": settling,
         "oldFile": os.path.exists(common.CREDENTIALS_PATH) and "gmail" in given}
 
 
