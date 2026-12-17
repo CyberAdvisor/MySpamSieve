@@ -4,6 +4,11 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.6] — 2026-12-17
+
+### Changed
+- Opening the control panel starts a sweep, so mail is deleted as soon as you open it. Before, nothing was deleted until you chose **Sweep now**. It happens once each time you open it, and not if no account is on or another sweep or digest is running.
+
 ## [2.0.5] — 2026-12-17
 
 ### Changed

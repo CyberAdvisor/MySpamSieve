@@ -5,6 +5,8 @@ running a script so that whatever stops it is reported.
 Version: 2.0.0
 
 Change log:
+  - v2.0.6 (2026-12-17): The "already running" message has a name, so the control panel
+    can tell it from a problem.
   - v2.0.2 (2026-12-17): Messages no longer point to config.json.example, which has
     been removed.
   - v2.0.0 (2026-12-17): Rules moved to rules.py, sign-in to accounts.py, and everything
@@ -231,10 +233,13 @@ def _locked(path: str, wait: float, busy: str):
         yield
 
 
+ALREADY_RUNNING = "A sweep or digest is already running, so this one didn't start. Try again in a minute."
+
+
 def one_run_at_a_time(wait: float = 0):
     """Held while sweeping or sending a digest, so that two runs never delete
     from the same folder or report the same deletions."""
-    return _locked(RUN_LOCK_PATH, wait, "A sweep or digest is already running, so this one didn't start. Try again in a minute.")
+    return _locked(RUN_LOCK_PATH, wait, ALREADY_RUNNING)
 
 
 @contextlib.contextmanager

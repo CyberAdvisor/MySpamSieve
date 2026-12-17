@@ -37,7 +37,7 @@ This creates `~/Documents/Projects/MySpamSieve`. Everything runs from this one f
 
 4. Click **Run**. If the Mac asks for permission to run the script or open your Documents folder, choose **Always Allow** or **Allow**.
 
-The control panel opens in your browser.
+The control panel opens in your browser. Once you've added an account, opening it also starts a sweep each time.
 
 ### Step 4 — Add your accounts
 

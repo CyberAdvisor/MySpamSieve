@@ -22,7 +22,7 @@ NEW = {"name": "Shop", "on": True, "listed": True, "all": [{"field": "from", "ma
 
 
 class Panel(pretend.Case):
-    def open(self, spam=None, passwords=None, **config):
+    def open(self, spam=None, passwords=None, sweep=False, **config):
         spam = [message(subject="prize 1"), message(GONE, "Nowhere"), message(subject=HOSTILE)] if spam is None else spam
         self.server("gmail", spam), self.server("icloud", spam)
         if config.pop("write", True):
@@ -36,7 +36,7 @@ class Panel(pretend.Case):
         address = panel.start()
         self.addCleanup(panel.stop)
         self.port, self.key = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/#(.+)", address).groups()
-        self.session = self.ask("open", {"key": self.key})[1]["session"]
+        self.session = self.ask("open", {"key": self.key, "sweep": sweep})[1]["session"]
 
     def raw(self, method, path, body=None, headers=None):
         link = http.client.HTTPConnection("127.0.0.1", int(self.port), timeout=30)
@@ -188,6 +188,44 @@ class Panel(pretend.Case):
         self.assertTrue(any(s["settling"] for s in seen))
         self.assertEqual([f["total"] for f in seen[-1]["left"]["folders"]], [1, 1])  # never the list from before the sweep
         self.assertFalse(self.ran("digest")["settling"])
+
+    def settled(self):
+        return self.until(lambda s: not s["running"] and not s["settling"] and s["left"]["read"] and not s["left"]["reading"])
+
+    def test_opening_it_sweeps_once(self):
+        self.open(sweep=True)
+        state = self.state()
+        self.assertTrue(state["running"] == "sweep" or state["finished"])
+        state = self.settled()
+        self.assertEqual(state["finished"], {"n": 1, "ok": True, "text": "Sweep finished: 4 messages deleted."})
+        self.assertEqual([f["total"] for f in state["left"]["folders"]], [1, 1])
+        self.assertEqual(self.ask("open", {"key": self.key, "sweep": True})[0], 401)  # the page reloaded, or the address used again
+        self.assertEqual(self.settled()["finished"]["n"], 1)
+
+    def test_opening_it_with_nothing_to_sweep(self):
+        off = {k: {"address": f"me@{k}.example", "enabled": False} for k in ("gmail", "icloud")}
+        for accounts in ({}, off):
+            self.open(sweep=True, accounts=accounts)
+            state = self.settled()
+            self.assertEqual((state["finished"], state["deleted"], state["problems"]), (None, [], []))
+            self.assertTrue(all(len(s.folders[s.spam]) == 3 for s in self.servers.values()))
+
+    def test_opening_it_with_settings_that_cant_be_read(self):
+        with open(common.CONFIG_PATH, "w") as f:
+            f.write("{oops")
+        self.open(sweep=True, write=False)
+        code, answer = self.ask("state")
+        self.assertEqual((code, answer["unreadable"]), (409, True))
+        self.assertTrue(all(len(s.folders[s.spam]) == 3 for s in self.servers.values()))
+
+    def test_opening_it_during_another_run(self):
+        with common.one_run_at_a_time():
+            self.open(sweep=True)
+            state = self.settled()
+            self.assertEqual(state["finished"], {"n": 1, "ok": True, "text": common.ALREADY_RUNNING})
+            self.assertFalse(self.ran("sweep")["finished"]["ok"])  # asked for by hand, so it's an error
+        self.assertEqual(state["problems"], [])
+        self.assertTrue(all(len(s.folders[s.spam]) == 3 for s in self.servers.values()))
 
     def test_home_lists_what_the_digest_would(self):
         self.open()

@@ -10,12 +10,13 @@ swaps it for a longer one, held by that browser tab alone and sent with each
 request. There are no cookies, so another website has nothing to borrow. It
 stops by itself a few minutes after the page is closed.
 
-Sweep now runs sweep.py, as the daily run does. The only mail this program
+Opening it runs sweep.py, as Sweep now and the daily run do. The only mail this program
 changes by itself is one message at a time, moved to Trash by Trash it.
 
 Version: 2.0.0
 
 Change log:
+  - v2.0.6 (2026-12-17): Opening it starts a sweep, once each time.
   - v2.0.5 (2026-12-17): What a rule caught is listed only if the rule's own switch is on,
     as in the digest. Otherwise it's only counted.
   - v2.0.4 (2026-12-17): Tells the page when a sweep's results aren't all in yet, so it
@@ -131,19 +132,21 @@ class Work:
         if reading:  # it may have read that message before it went
             self.read_mail()
 
-    def run(self, what: str) -> None:
+    def run(self, what: str, opening: bool = False) -> None:
         with self.lock:
             if self.running:
                 raise Refused("A sweep or digest is already running. Wait for it to finish.")
             self.running = what
-        threading.Thread(target=self._run, args=(what,), daemon=True).start()
+        threading.Thread(target=self._run, args=(what, opening), daemon=True).start()
 
-    def _run(self, what: str) -> None:
+    def _run(self, what: str, opening: bool) -> None:
         ok, text = False, ""
         try:
             done = subprocess.run([sys.executable, "-B", os.path.join(common.BASE_DIR, what + ".py")], stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             ok, text = done.returncode == 0, outcome(what, done.returncode == 0, done.stdout)
+            if opening and text == common.ALREADY_RUNNING:
+                ok = True  # nobody asked for this one, so it's news, not a problem
         except OSError as e:
             text = f"The {what} couldn't be started ({e.strerror}). Restart the Mac, then try again."
         finally:
@@ -554,6 +557,18 @@ def run_now(asked: dict) -> str:
     return ""
 
 
+def opened() -> None:
+    """The page has just been opened: sweep, if there's an account to clean.
+    Settings that can't be read are left for the page to explain."""
+    try:
+        found, _ = accounts.load_accounts(load_config())
+        if any(a.enabled for a in found):
+            return work.run("sweep", opening=True)
+    except Exception:  # as in _read: the state request says what's wrong
+        pass
+    work.read_mail()
+
+
 def read_again(_asked: dict) -> str:
     work.read_mail()
     return ""
@@ -649,6 +664,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(401, {"problem": "That address has already been used."})
                 self.server.once, session = None, secrets.token_urlsafe(32)
                 self.server.sessions.add(session)
+            # The key works once, so reloading the page doesn't sweep again.
+            opened() if asked.get("sweep") is True else work.read_mail()
             return self._send(200, {"session": session})
         if name == "stop" and _same(asked.get("owner"), self.server.owner):
             self._send(200, {})
@@ -739,7 +756,6 @@ def serve() -> None:
     keys = json.load(sys.stdin)
     server = Panel(keys)
     common._write_json({"port": server.server_port, "owner": keys[1]}, ABOUT_PATH)
-    work.read_mail()
     threading.Thread(target=server.watch, daemon=True).start()
     server.serve_forever()
     server.server_close()

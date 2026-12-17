@@ -273,7 +273,7 @@ function draw() {
   const key = location.hash.slice(1);
   if (key) {
     history.replaceState(null, '', '/');
-    const reply = await call('open', { key });
+    const reply = await call('open', { key, sweep: true });
     if (!reply || !reply.session) return;
     session = reply.session;
     try { sessionStorage.setItem('session', session); } catch { /* it lasts until the page is reloaded */ }
