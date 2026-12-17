@@ -1,36 +1,30 @@
 """
-Scans the Gmail Spam folder over IMAP and deletes any message matching an
-enabled rule in config.json. Intended to run once a day via a scheduled
-automation.
+Cleans Gmail Spam and iCloud Junk. Run by daily.py, by the control panel's
+Sweep now, or by itself:
 
-Before config.json rules are checked at all, every message's sender domain
-is checked via DNS: if DNS confirms the domain does not exist (NXDOMAIN),
-or the domain has no dot and so can't be a real domain, the
-message is hardcoded-flagged as "Spam Domain". Whether that match moves the
-message to Trash or permanently deletes it is controlled by
-config.json's spam_domain_perm_delete setting, which defaults to Trash. If
-the check is inconclusive (DNS error, unexpected failure), the message is
-NOT flagged on that basis alone; it falls through to normal config.json rule
-matching instead. A lookup failure must never cause a deletion by itself.
+    python3 sweep.py
 
-Messages matched by a config.json rule go to Trash by default (see
-common.trash_message), giving a 30-day recovery window in case a rule is
-too broad. A rule can opt into permanent deletion with "perm_delete": true
-(see common.permanently_delete_message).
+Each message is checked in this order:
+  1. The sender's domain doesn't exist, according to DNS (domain_check.py):
+     deleted. This is the only mail that can be deleted permanently, and only
+     if config.json's spam_domain_perm_delete is true. Otherwise it goes to
+     Trash. Only a definite "does not exist" counts; a failed or uncertain
+     lookup never causes a deletion.
+  2. The first rule that matches (rules.py): moved to Trash, always.
+  3. Otherwise it's left alone.
 
-Every deletion is appended to log.jsonl for digest.py to summarize later.
-Connection and per-message errors go to errors.log rather than stopping
-the run.
+A message that can't be read, or a deletion the mail server doesn't confirm,
+is reported and left. If one account fails, the other is still cleaned.
 
-Each config.json rule that matches at least one message during a run gets
-its "last_hit" field set to today's date (Mountain Time). config.json is
-only rewritten if at least one rule was actually hit this run, to avoid
-needless diffs on days with no matches. This does not apply to the
-hardcoded Spam Domain check, which has no config.json entry.
+Every deletion is recorded in log.jsonl for the digest, only once confirmed.
+A rule that caught something gets today's date as its "last_hit".
 
-Version: 1.1.2
+Version: 2.0.0
 
 Change log:
+  - v2.0.0: Cleans iCloud Junk as well as Gmail Spam. Rules only move mail to
+    Trash; a rule's perm_delete is ignored. Only one sweep or digest runs at
+    a time. last_hit dates no longer overwrite settings changed meanwhile.
   - v1.1.2 (2026-12-12): Docstring and comments describe the Spam Domain
     check's new rule: only a DNS "does not exist" (NXDOMAIN) answer counts.
   - v1.1.0 (2026-12-12): Each matched rule's own perm_delete is applied
@@ -51,173 +45,183 @@ Change log:
   - v1.0.4 (2026-08-17): Honor spam_domain_perm_delete for Spam Domain
     matches; the default now follows the documented recoverable Trash policy.
 """
+import imaplib
+import traceback
 from datetime import datetime, timezone
 
+import mailbox_io
+from accounts import Account, load_accounts
 from common import (
-    load_config,
-    compile_rules,
-    get_imap_connection,
-    parse_message,
-    extract_fields,
-    match_rule,
-    get_bool_setting,
-    email_address,
-    trash_message,
-    permanently_delete_message,
-    append_log,
-    logger,
     PROJECT_VERSION,
-    local_timestamp,
+    CannotRecord,
+    UserFacingError,
+    append_log,
+    changing_config,
+    describe_failure,
+    extract_fields,
+    get_bool_setting,
+    keep_last_good,
+    load_config,
     local_date,
-    save_config,
+    local_timestamp,
+    logger,
+    note_state,
+    one_run_at_a_time,
+    parse_message,
+    printable,
     record_rule_hit,
-    select_spam_folder,
     run_safely,
+    sender_domain,
 )
 from domain_check import check_domain_registration
+from rules import Rule, compile_rules, first_match
 
 SPAM_DOMAIN_RULE_NAME = "Spam Domain"
 
 
-def sender_domain(from_header: str) -> str:
-    """Extract the domain portion of the sender's email address,
-    lowercased (domains are case-insensitive), or '' if it can't be
-    determined."""
-    addr = email_address(from_header)
-    if "@" not in addr:
-        return ""
-    return addr.split("@", 1)[1].strip().lower()
-
-
-def run():
-    config = load_config()
-    rules = compile_rules(config)
-    spam_domain_perm_delete = get_bool_setting(config, "spam_domain_perm_delete")
-
-    if not rules:
-        logger.warning("No enabled/valid config.json rules found -- only the hardcoded Spam Domain check will run.")
-
-    imap = get_imap_connection()
-    deleted_count = 0
-    total_count = 0
-    today = local_date()
-    config_changed = False
-
+def domain_status(sender: str) -> str:
+    """check_domain_registration()'s verdict on a sender. Only
+    "unregistered" may lead to a deletion."""
+    domain = sender_domain(sender)
+    if not domain:
+        return "unknown"
     try:
-        spam_folder = select_spam_folder(imap)
+        return check_domain_registration(domain)
+    except Exception as e:
+        logger.warning("Domain check errored unexpectedly for domain '%s': %s", printable(domain), e)
+        return "unknown"
 
-        status, data = imap.uid("search", None, "ALL")
-        if status != "OK":
-            raise RuntimeError(f"IMAP search of {spam_folder} failed (status={status})")
 
-        uids = data[0].split()
-        total_count = len(uids)
+def _too_slow(rule: Rule) -> None:
+    logger.warning('The rule "%s" took too long on one message, so it was not used for the rest of this run. Simplify its '
+                   "pattern: avoid repeats inside repeats, such as (a+)+.", rule.name)
 
-        for uid in uids:
-            status, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
-            if status != "OK" or not msg_data or msg_data[0] is None:
-                logger.warning("Failed to fetch message UID %s", uid.decode())
+
+def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: set) -> tuple[int, int, bool]:
+    """Clean one account's open Spam folder. Returns (messages there,
+    messages deleted, whether deleting worked throughout). Adds the names of the rules that caught something to
+    hits."""
+    folder, deleted, blocked, fine = box.account.folder, 0, set(), True
+    uids = box.uids()
+    for uid in uids:
+        raw = box.read(uid)
+        if raw is None:
+            continue  # it left the folder since the list was made
+        try:
+            fields = extract_fields(parse_message(raw))
+        except Exception as e:
+            logger.warning("A message in %s (number %d) was too malformed to check, so it was left alone: %s", folder, uid, e)
+            continue
+
+        status = domain_status(fields["from"])
+        if status == "malformed":
+            logger.warning("A sender in %s, %r, has no well-formed domain, so only your rules were used on that message.",
+                           folder, printable(fields["from"]))
+        if status == "unregistered":
+            name, how = SPAM_DOMAIN_RULE_NAME, "permanent" if domain_forever else "trash"
+        else:
+            rule = first_match(fields, rules, _too_slow)
+            if not rule:
                 continue
+            name, how = rule.name, "trash"
+        if how in blocked:
+            continue
 
-            try:
-                raw_bytes = msg_data[0][1]
-                msg = parse_message(raw_bytes)
-                fields = extract_fields(msg)
-            except Exception as e:
-                # Belt and suspenders: extract_fields already guards each
-                # field individually, but this catches anything still
-                # unforeseen (e.g. a malformed MIME structure that breaks
-                # parse_message itself) so one bad message can't abort the
-                # whole run.
-                logger.warning("Failed to process message UID %s, skipping: %s", uid.decode(), e)
-                continue
-
-            # Hardcoded check first, ahead of any config.json rule. Only an
-            # explicit "unregistered" result (domain does not exist) counts
-            # -- "unknown" (check failed for any other reason) falls through
-            # to normal rule matching below rather than being treated as spam.
-            domain = sender_domain(fields["from"])
-            try:
-                registration_status = check_domain_registration(domain) if domain else "unknown"
-            except Exception as e:
-                logger.warning("Domain check errored unexpectedly for domain '%s': %s", domain, e)
-                registration_status = "unknown"
-
-            if registration_status == "malformed":
-                logger.warning(
-                    "Message UID %s: sender %r has no well-formed domain, so the Spam Domain "
-                    "check skipped it; config.json rules still apply", uid.decode(), fields["from"],
-                )
-
-            is_spam_domain = registration_status == "unregistered"
-            rule = None
-            if is_spam_domain:
-                matched_rule = SPAM_DOMAIN_RULE_NAME
+        try:
+            if how == "permanent":
+                box.delete_forever(uid)
             else:
-                rule = match_rule(fields, rules)
-                matched_rule = rule.name if rule else None
+                box.to_trash(uid, raw)
+        except mailbox_io.Gone:
+            continue
+        except mailbox_io.CannotDelete as e:
+            logger.error("%s", e)
+            blocked.add(how)
+            continue
+        except imaplib.IMAP4.abort:
+            raise
+        except imaplib.IMAP4.error as e:
+            logger.warning("A message in %s couldn't be deleted (%s), so it was left there and isn't counted. The next run "
+                           "tries again.", folder, e)
+            fine = False
+            continue
 
-            if matched_rule:
-                # Spam Domain matches use the global deletion setting. Config
-                # rules go to Trash by default, but permanently delete if the
-                # rule that matched has "perm_delete": true.
-                if is_spam_domain:
-                    should_perm_delete = spam_domain_perm_delete
-                else:
-                    should_perm_delete = rule.perm_delete
+        append_log({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "account": box.account.kind,
+            "uid": str(uid),
+            "from": fields["from"],
+            "subject": fields["subject"],
+            "check": "domain" if status == "unregistered" else "rule",
+            "matched_rule": name,
+            "deletion_type": how,
+            "version": PROJECT_VERSION,
+        })
+        deleted += 1
+        if status != "unregistered":
+            hits.add(name)
+    return len(uids), deleted, fine and not blocked
 
-                if should_perm_delete:
-                    deletion_succeeded = permanently_delete_message(imap, uid)
-                    deletion_type = "permanent"
-                else:
-                    deletion_succeeded = trash_message(imap, uid)
-                    deletion_type = "trash"
 
-                if not deletion_succeeded:
-                    logger.warning(
-                        "Failed to delete message UID %s (%s deletion did not confirm OK) -- "
-                        "not counted as deleted", uid.decode(), deletion_type,
-                    )
-                    continue
+def _save_hits(hits: set) -> None:
+    """Saved even if the run stopped part-way."""
+    if not hits:
+        return
+    try:
+        with changing_config() as config:
+            for name in hits:
+                record_rule_hit(config, name, local_date())
+    except Exception as e:
+        logger.warning("Could not save last_hit dates to config.json: %s", e)
 
-                append_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "uid": uid.decode(),
-                    "from": fields["from"],
-                    "subject": fields["subject"],
-                    "matched_rule": matched_rule,
-                    "deletion_type": deletion_type,
-                    "version": PROJECT_VERSION,
-                })
-                deleted_count += 1
 
-                # Track last_hit for config.json rules only -- the hardcoded
-                # Spam Domain check (is_spam_domain) has no config.json
-                # entry to update.
-                if not is_spam_domain:
-                    if record_rule_hit(config, matched_rule, today):
-                        config_changed = True
+def sweep() -> bool:
+    """Clean every account that's On. Returns False if anything in either
+    was left unfinished. The caller holds one_run_at_a_time()."""
+    config = load_config()
+    keep_last_good(config)
+    rules, mistakes = compile_rules(config.get("rules", []))
+    found, wrong = load_accounts(config)
+    for text in wrong + mistakes:
+        logger.warning("%s", text)
+    if not found and not wrong:
+        raise UserFacingError("No mail account is set up yet, so nothing was cleaned. Add Gmail or iCloud in the control "
+                              "panel's Settings.")
+    if not rules:
+        logger.warning("No working rules are switched on, so only the nonexistent-domain check was used.")
+    domain_forever = get_bool_setting(config, "spam_domain_perm_delete")
 
-    finally:
-        # Saved here so last_hit dates survive a run that stops part-way.
-        if config_changed:
+    results, hits, fine = {}, set(), not wrong
+    try:
+        for account in found:
+            if not account.enabled:
+                continue
             try:
-                save_config(config)
-            except Exception as e:
-                logger.warning("Could not save last_hit dates to config.json: %s", e)
-        try:
-            imap.close()
-        except Exception:
-            pass
-        try:
-            imap.logout()
-        except Exception:
-            pass
+                with mailbox_io.opened(account, may_delete=True) as box:
+                    there, deleted, finished = clean(box, rules, domain_forever, hits)
+            except CannotRecord:
+                raise
+            except Exception as e:  # the other account is still cleaned
+                reason = describe_failure(e)
+                if not isinstance(e, UserFacingError):
+                    traceback.print_exc()
+                logger.error("%s", reason)
+                print(f"[{local_timestamp()}] {reason}")
+                results[account.kind] = {"problem": reason}
+                fine = False
+                continue
+            fine = fine and finished
+            results[account.kind] = {"there": there, "deleted": deleted}
+            print(f"[{local_timestamp()}] Sweep v{PROJECT_VERSION}: {deleted} of {there} message(s) deleted from {account.folder}.")
+    finally:
+        _save_hits(hits)
+        note_state(sweep={"at": datetime.now(timezone.utc).isoformat(), "results": results})
+    return fine
 
-    print(
-        f"[{local_timestamp()}] Sweep v{PROJECT_VERSION} complete: "
-        f"{deleted_count} message(s) deleted out of {total_count} in spam."
-    )
+
+def run() -> bool:
+    with one_run_at_a_time():
+        return sweep()
 
 
 if __name__ == "__main__":

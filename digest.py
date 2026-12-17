@@ -1,30 +1,28 @@
 """
-Sends a daily digest email with these sections:
-  - Errors: any errors.log entries since the last digest
-  - Remaining: messages still sitting in Spam (condensed: From/Subject).
-    The header always shows the true total in Spam; at most
-    MAX_REMAINING_LISTED messages (the newest) are itemized.
-  - Rule Trashed: config.json rule matches without perm_delete (moved to
-    Trash, same condensed format)
-  - Rule Deleted: config.json rule matches with "perm_delete": true
-    (permanently deleted, condensed to one line each: rule/From/Subject).
-    If the top-level "rule_deleted_summary_only" config setting is true,
-    this section instead shows a per-rule count breakdown with no
-    individual From/Subject detail. This setting does not affect Rule
-    Trashed, which is always itemized.
-  - DNS Deleted and/or DNS Trashed: since spam_domain_perm_delete is a
-    single global setting, normally only one of these will have any
-    activity in a given digest period -- that one section is shown alone.
-    Both appear together only if the setting was changed mid-period. If
-    neither has activity, the section matching the currently active
-    setting is shown at 0, so the digest still reflects which mode is in
-    effect.
+Emails the digest: what's been deleted since the last one, any problems, and
+what's still in Spam and Junk. Run by daily.py, by the control panel's Send
+digest now, or by itself:
 
-Intended to run once every 24 hours via a scheduled automation, at a fixed time.
+    python3 digest.py
 
-Version: 1.1.6
+Every digest covers only what's new since the last one that was sent, however
+it was started. The records it covers are cleared only once the email has
+gone, so a failed send loses nothing.
+
+  - Problems: the lines in errors.log
+  - Moved to Trash: a count for each rule, and for the nonexistent-domain
+    check if that's set to use Trash
+  - Deleted permanently: a count, for the nonexistent-domain check
+  - Still in Spam and Junk: sender and subject
+
+Version: 2.0.0
 
 Change log:
+  - v2.0.0: One email covers Gmail and iCloud. Mail caught by rules is a count
+    for each rule, so rule_deleted_summary_only is no longer used. An account
+    that can't be read no longer stops the digest; it says so instead. Sent
+    from iCloud if Gmail isn't set up or refuses the sign-in. Clears only
+    what the email covered.
   - v1.1.6 (2026-12-12): Messages that point to the documentation now name
     a step in the new INSTALL.md or a named section of README.md, since the
     README's numbered setup sections moved to INSTALL.md.
@@ -46,272 +44,194 @@ Change log:
   - v1.0.4 (2026-08-17): Synchronized module version metadata with the
     Spam Domain deletion-safety release.
 """
-from datetime import datetime
+import smtplib
+import ssl
+from collections import Counter
+from datetime import datetime, timezone
+from email.message import EmailMessage
 from typing import Optional
-from email.mime.text import MIMEText
 
+import accounts
+import mailbox_io
+from accounts import LABELS, PASSWORD_PAGES, Account
 from common import (
-    load_config,
-    get_bool_setting,
-    load_credentials,
-    get_imap_connection,
-    get_smtp_connection,
-    parse_message,
-    extract_fields,
-    read_log_entries,
-    clear_log,
-    read_error_log,
-    clear_error_log,
-    clear_run_log,
-    logger,
-    local_timestamp,
     MOUNTAIN_TZ,
     PROJECT_VERSION,
-    select_spam_folder,
+    UserFacingError,
+    clear_error_log,
+    clear_log,
+    clear_run_log,
+    describe_failure,
+    extract_fields,
+    load_config,
+    local_timestamp,
+    logger,
+    note_state,
+    one_run_at_a_time,
+    parse_message,
+    printable,
+    read_error_log,
+    read_log_entries,
     run_safely,
 )
 from sweep import SPAM_DOMAIN_RULE_NAME
 
-MAX_REMAINING_LISTED = 200  # sanity cap so a huge spam folder doesn't blow up the email
+MAX_REMAINING_LISTED = 200  # for each account, so a huge Spam folder doesn't swamp the email
+SMTP_TIMEOUT = 60
 
 
-def list_current_spam_summaries(imap) -> tuple[list[dict], int]:
-    """Fetch subject/from for messages currently in Spam.
+def list_remaining(account: Account) -> dict:
+    """What's still in one account's Spam, newest last: {"account", "total",
+    "mail": [{"from", "subject"}]}, or {"account", "problem"}."""
+    mail = []
+    try:
+        with mailbox_io.opened(account) as box:
+            uids = box.uids()
+            for uid in uids[-MAX_REMAINING_LISTED:]:
+                raw = box.read(uid)
+                if raw is None:
+                    continue
+                try:
+                    fields = extract_fields(parse_message(raw))
+                except Exception:
+                    fields = {"from": "(couldn't be read)", "subject": "(couldn't be read)"}
+                mail.append({"from": fields["from"], "subject": fields["subject"]})
+    except Exception as e:
+        return {"account": account, "problem": describe_failure(e)}
+    return {"account": account, "total": len(uids), "mail": mail}
 
-    Returns (summaries, total_in_spam). At most MAX_REMAINING_LISTED
-    messages -- the newest, since UIDs rise over time -- are fetched and
-    summarized; total_in_spam is the full count, so the digest can report
-    it even when the list is capped.
-    """
-    summaries = []
 
-    select_spam_folder(imap)
+def _by_account(entries: list[dict]) -> str:
+    """(Gmail 10, iCloud 2). 1.x only cleaned Gmail, and didn't say so."""
+    counts = Counter(LABELS.get(e.get("account", "gmail"), "unknown") for e in entries)
+    return "(" + ", ".join(f"{label} {n}" for label, n in sorted(counts.items())) + ")"
 
-    status, data = imap.uid("search", None, "ALL")
-    if status != "OK":
-        raise RuntimeError(f"IMAP search failed (status={status})")
 
-    all_uids = data[0].split()
-    uids = all_uids[-MAX_REMAINING_LISTED:]
+def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list[str], missed: Optional[str] = None) -> str:
+    """Build the plain-text digest."""
+    lines = [f"My Spam Sieve v{PROJECT_VERSION} digest, {local_timestamp()}", "Covers everything since the last digest.", ""]
 
-    for uid in uids:
-        status, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
-        if status != "OK" or not msg_data or msg_data[0] is None:
-            logger.warning("Failed to fetch spam message UID %s for digest", uid.decode())
+    def section(title: str, content: list[str]) -> None:
+        lines.extend([title, "-" * 50] + (content or ["(none)"]) + [""])
+
+    if missed:
+        problems = [missed] + problems
+    section(f"Problems: {len(problems)}", [f"  {p}" for p in problems])
+
+    def by_domain(entry):
+        return entry.get("check") == "domain" or ("check" not in entry and entry.get("matched_rule") == SPAM_DOMAIN_RULE_NAME)
+
+    # 1.x's rules could delete permanently, so the first digest after updating may have some.
+    for how, title in (("trash", "Moved to Trash"), ("permanent", "Deleted permanently")):
+        these = [e for e in deleted if (e.get("deletion_type") == "permanent") == (how == "permanent")]
+        content = []
+        domains = [e for e in these if by_domain(e)]
+        if domains:
+            content.append(f"  Sender's domain doesn't exist: {len(domains)} {_by_account(domains)}")
+        groups: dict = {}
+        for e in these:
+            if not by_domain(e):
+                groups.setdefault(printable(e.get("matched_rule")), []).append(e)
+        for name, group in sorted(groups.items(), key=lambda item: -len(item[1])):
+            content.append(f"  {name}: {len(group)} {_by_account(group)}")
+        section(f"{title}: {len(these)}", content)
+
+    for left in remaining:
+        folder = left["account"].folder
+        if "problem" in left:
+            section(f"Still in {folder}: not known", [f"  {left['problem']}"])
             continue
-
-        try:
-            msg = parse_message(msg_data[0][1])
-            fields = extract_fields(msg)
-        except Exception as e:
-            logger.warning("Failed to process spam message UID %s for digest, skipping: %s", uid.decode(), e)
-            continue
-
-        summaries.append({
-            "from": fields["from"],
-            "subject": fields["subject"],
-        })
-
-    return summaries, len(all_uids)
-
-
-def build_digest_body(
-    deleted_entries: list[dict],
-    remaining: list[dict],
-    error_lines: list[str],
-    spam_domain_perm_delete: bool = False,
-    rule_deleted_summary_only: bool = False,
-    remaining_total: Optional[int] = None,
-) -> str:
-    """Build the plain-text digest body.
-
-    remaining_total is the full number of messages in Spam; it defaults to
-    len(remaining) when not given. If it exceeds len(remaining), the
-    Remaining header notes that only the newest len(remaining) are listed.
-    """
-    if remaining_total is None:
-        remaining_total = len(remaining)
-
-    lines = []
-    lines.append(
-        f"My Spam Sieve v{PROJECT_VERSION} -- Daily Digest "
-        f"({local_timestamp()})"
-    )
-    lines.append("")
-
-    dns_deleted_entries = [
-        e for e in deleted_entries
-        if e.get("matched_rule") == SPAM_DOMAIN_RULE_NAME and e.get("deletion_type") == "permanent"
-    ]
-    dns_trashed_entries = [
-        e for e in deleted_entries
-        if e.get("matched_rule") == SPAM_DOMAIN_RULE_NAME and e.get("deletion_type") != "permanent"
-    ]
-    rule_deleted_entries = [
-        e for e in deleted_entries
-        if e.get("matched_rule") != SPAM_DOMAIN_RULE_NAME and e.get("deletion_type") == "permanent"
-    ]
-    rule_trashed_entries = [
-        e for e in deleted_entries
-        if e.get("matched_rule") != SPAM_DOMAIN_RULE_NAME and e.get("deletion_type") != "permanent"
-    ]
-
-    def dns_section(label: str, entries: list[dict]) -> None:
-        lines.append(f"{label}: {len(entries)}")
-        lines.append("-" * 50)
-        if entries:
-            count = len(entries)
-            noun = "email" if count == 1 else "emails"
-            lines.append(f"{count} spam {noun} from nonexistent sender domains ({SPAM_DOMAIN_RULE_NAME} check)")
-        else:
-            lines.append("(none)")
-        lines.append("")
-
-    # Errors
-    lines.append(f"Errors since last digest: {len(error_lines)}")
-    lines.append("-" * 50)
-    if error_lines:
-        for line in error_lines:
-            lines.append(f"  {line}")
-    else:
-        lines.append("(none)")
-    lines.append("")
-
-    # Remaining -- still sitting in Spam
-    remaining_header = f"Remaining: {remaining_total}"
-    if remaining_total > len(remaining):
-        remaining_header += f" (showing newest {len(remaining)})"
-    lines.append(remaining_header)
-    lines.append("-" * 50)
-    if remaining:
-        for r in remaining:
-            lines.append(f"From: {r['from']} | Subject: {r['subject']}")
-    else:
-        lines.append("(none)")
-    lines.append("")
-
-    # Rule Trashed -- config.json matches with perm_delete: false/default (recoverable in Trash)
-    lines.append(f"Rule Trashed: {len(rule_trashed_entries)}")
-    lines.append("-" * 50)
-    if rule_trashed_entries:
-        for e in rule_trashed_entries:
-            lines.append(f"rule={e['matched_rule']} | From: {e['from']} | Subject: {e['subject']}")
-    else:
-        lines.append("(none)")
-    lines.append("")
-
-    # Rule Deleted -- config.json matches with perm_delete: true (permanent, no Trash recovery).
-    # When rule_deleted_summary_only is set, show a per-rule count breakdown
-    # instead of itemized From/Subject detail (mirrors the DNS sections'
-    # summarized style). Rule Trashed above is unaffected by this setting.
-    lines.append(f"Rule Deleted: {len(rule_deleted_entries)}")
-    lines.append("-" * 50)
-    if rule_deleted_entries:
-        if rule_deleted_summary_only:
-            counts_by_rule: dict[str, int] = {}
-            for e in rule_deleted_entries:
-                rule_name = e["matched_rule"]
-                counts_by_rule[rule_name] = counts_by_rule.get(rule_name, 0) + 1
-            for rule_name, count in counts_by_rule.items():
-                lines.append(f"{rule_name}: {count}")
-        else:
-            for e in rule_deleted_entries:
-                lines.append(f"rule={e['matched_rule']} | From: {e['from']} | Subject: {e['subject']}")
-    else:
-        lines.append("(none)")
-    lines.append("")
-
-    # spam_domain_perm_delete is a single global setting, so in almost every
-    # digest period only ONE of DNS Deleted/DNS Trashed will ever be
-    # nonzero -- showing both every time means one is "(none)" nearly
-    # always, which is just clutter. Only show both when a mid-period
-    # config change actually produced entries of both types; otherwise
-    # show a single section for whichever type is relevant.
-    if dns_deleted_entries and dns_trashed_entries:
-        dns_section("DNS Deleted", dns_deleted_entries)
-        dns_section("DNS Trashed", dns_trashed_entries)
-    elif dns_deleted_entries:
-        dns_section("DNS Deleted", dns_deleted_entries)
-    elif dns_trashed_entries:
-        dns_section("DNS Trashed", dns_trashed_entries)
-    else:
-        # No DNS-caught spam this period -- show the section matching the
-        # currently active setting, so the digest still reflects which
-        # mode is in effect even with zero activity.
-        label = "DNS Deleted" if spam_domain_perm_delete else "DNS Trashed"
-        dns_section(label, [])
-
+        shown = len(left["mail"])
+        note = f" (the newest {shown} are listed)" if left["total"] > shown else ""
+        section(f"Still in {folder}: {left['total']}{note}",
+                [f"  {printable(m['from'])} | {printable(m['subject'])}" for m in left["mail"]])
     return "\n".join(lines).rstrip() + "\n"
 
 
-def send_digest(sender_email: str, recipient: str, body: str):
-    message = MIMEText(body)
-    message["From"] = sender_email
-    message["To"] = recipient
-    message["Subject"] = (
-        f"My Spam Sieve Digest v{PROJECT_VERSION} - "
-        f"{datetime.now(MOUNTAIN_TZ).strftime('%Y-%m-%d')}"
-    )
-
-    smtp = get_smtp_connection()
+def connect(kind: str):
+    """An encrypted connection to the account's sending server."""
+    context = ssl.create_default_context()
+    if kind == "gmail":
+        return smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=SMTP_TIMEOUT, context=context)
+    smtp = smtplib.SMTP("smtp.mail.me.com", 587, timeout=SMTP_TIMEOUT)
     try:
-        smtp.sendmail(sender_email, [recipient], message.as_string())
-    finally:
-        smtp.quit()
+        smtp.starttls(context=context)
+    except BaseException:
+        smtp.close()
+        raise
+    return smtp
 
 
-def run():
+def send(found: list[Account], recipient: str, body: str) -> Account:
+    """Send the digest, and return the account it went from. The next account
+    is only tried if this one failed before the email was handed over, so it
+    can't be sent twice."""
+    reasons = []
+    for account in accounts.for_digest(found):
+        smtp = None
+        try:
+            password = accounts.password(account)
+            smtp = connect(account.kind)
+            smtp.login(account.address, password)
+        except smtplib.SMTPAuthenticationError:
+            reasons.append(f"{account.label} refused the app password for {account.address}. Make a new one at "
+                           f"{PASSWORD_PAGES[account.kind]}, then paste it in the control panel's Settings.")
+        except UserFacingError as e:
+            reasons.append(str(e))
+        except (OSError, smtplib.SMTPException) as e:
+            reasons.append(f"{account.label}'s sending server couldn't be reached ({e}). Check the Mac's internet connection.")
+        else:
+            message = EmailMessage()
+            message["From"], message["To"] = account.address, recipient
+            message["Subject"] = f"My Spam Sieve digest, {datetime.now(MOUNTAIN_TZ).strftime('%Y-%m-%d')}"
+            message.set_content(body)
+            try:
+                smtp.send_message(message)
+            except smtplib.SMTPRecipientsRefused:
+                raise UserFacingError(f"The digest wasn't sent, because {account.label} refused the address {recipient}. Check "
+                                      "it in the control panel's Settings. Nothing is lost: the next digest covers the same time.")
+            except (OSError, smtplib.SMTPException) as e:
+                raise UserFacingError(f"The digest may not have been sent, because {account.label} reported a problem ({e}). "
+                                      "Nothing is lost: the next digest covers the same time.")
+            finally:
+                smtp.close()
+            for reason in reasons:  # it still went, from the other account
+                logger.warning("The digest was sent from %s instead: %s", account.label, reason)
+            return account
+        if smtp is not None:
+            smtp.close()
+    raise UserFacingError("The digest couldn't be sent. " + " ".join(reasons) + " Nothing is lost: the next digest covers the same time.")
+
+
+def digest(missed: Optional[str] = None) -> bool:
+    """Send one digest. The caller holds one_run_at_a_time()."""
     config = load_config()
     recipient = config.get("digest_recipient")
-    if not recipient or recipient == "you@example.com":
-        raise SystemExit("Set a real 'digest_recipient' in config.json before running digest.py (INSTALL.md, step 6).")
-    if not isinstance(recipient, str) or "@" not in recipient:
-        raise SystemExit(
-            f"'digest_recipient' in config.json must be an email address in quotes, got {recipient!r} "
-            "(INSTALL.md, step 6)."
-        )
+    if not isinstance(recipient, str) or "@" not in recipient or recipient == "you@example.com":
+        raise UserFacingError("The digest has nowhere to go. Set the address to send it to in the control panel's Settings.")
 
-    creds = load_credentials()
+    # Read first, so that anything logged while this digest is being made goes in the next one.
+    problems = read_error_log()
+    deleted, covered = read_log_entries()
+    found, _ = accounts.load_accounts(config)  # the sweep reports what's wrong with the others
+    if not found:
+        raise UserFacingError("The digest couldn't be sent, because no mail account is set up. Add Gmail or iCloud in the "
+                              "control panel's Settings.")
+    remaining = [list_remaining(a) for a in found if a.enabled]
+    sender = send(found, recipient.strip(), build_digest_body(deleted, remaining, problems, missed))
 
-    # Reset run.log for this run -- see clear_run_log()'s docstring for why
-    # this is safe even though the shell wrapper's own stdout redirect for
-    # this process is a separate, already-open append-mode file handle.
-    clear_run_log()
+    clear_log(covered)
+    clear_error_log(len(problems))
+    note_state(digest={"at": datetime.now(timezone.utc).isoformat()})
+    print(f"[{local_timestamp()}] Digest v{PROJECT_VERSION} sent to {recipient} from {sender.label}: {len(deleted)} deleted, "
+          f"{len(problems)} problem(s).")
+    return True
 
-    # Capture errors.log before this run's own operations can add to it, so
-    # what's reported is errors accumulated since the last digest (mostly
-    # from sweep.py's daily run), not from this digest run itself.
-    error_lines = read_error_log()
 
-    imap = get_imap_connection()
-    try:
-        remaining, remaining_total = list_current_spam_summaries(imap)
-    finally:
-        try:
-            imap.close()
-        except Exception:
-            pass
-        imap.logout()
-
-    deleted_entries = read_log_entries()
-
-    body = build_digest_body(
-        deleted_entries,
-        remaining,
-        error_lines,
-        get_bool_setting(config, "spam_domain_perm_delete"),
-        get_bool_setting(config, "rule_deleted_summary_only"),
-        remaining_total,
-    )
-    send_digest(creds["email"], recipient, body)
-
-    clear_log()
-    clear_error_log(len(error_lines))
-
-    print(
-        f"[{local_timestamp()}] Digest v{PROJECT_VERSION} sent to {recipient}: {len(deleted_entries)} deleted, "
-        f"{remaining_total} remaining, {len(error_lines)} error(s)."
-    )
+def run() -> bool:
+    with one_run_at_a_time():
+        clear_run_log()
+        return digest()
 
 
 if __name__ == "__main__":

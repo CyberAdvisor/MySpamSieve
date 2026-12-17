@@ -1,27 +1,19 @@
 """
-Diagnostic tool -- does NOT delete anything, and does not mark messages
-as read (fetches use BODY.PEEK[]).
+Diagnostic tool -- does NOT delete anything, and does not mark messages as
+read. Its connection can only look.
 
-Connects to Spam, and for every message currently there, prints:
-  - subject / from
-  - content-type structure (multipart? which parts?)
-  - length of extracted body
-  - first 150 chars of extracted body
-  - whether each enabled rule matches it
-  - the hardcoded Spam Domain check's verdict (DNS-based domain
-    existence check -- see domain_check.py), and what sweep.py would
-    actually do as a result
-
-Run this instead of sweep.py when a rule "isn't catching" something, to see
-exactly what the code sees.
+For every message now in Gmail Spam and iCloud Junk it shows the sender and
+subject, the nonexistent-domain check's verdict, which rules match, and what
+sweep.py would do. Use it when a rule "isn't catching" something.
 
 Usage:
     python3 debug_spam.py            # check all rules against all spam
-    python3 debug_spam.py 42         # only inspect message index 42 in full
+    python3 debug_spam.py 42         # only message number 42, in full
 
-Version: 1.1.0
+Version: 2.0.0
 
 Change log:
+  - v2.0.0: Covers both accounts and the new rules.
   - v1.1.0 (2026-12-12): Prints which folder is Spam (found by its \\Junk
     flag), reports the per-rule perm_delete that sweep.py would apply, and
     shows the Spam Domain check's new "malformed" verdict.
@@ -34,19 +26,13 @@ Change log:
     Spam Domain deletion-safety release.
 """
 import sys
+from typing import Optional
 
-from common import (
-    load_config,
-    compile_rules,
-    get_imap_connection,
-    parse_message,
-    extract_fields,
-    match_rule,
-    select_spam_folder,
-    run_safely,
-)
-from domain_check import check_domain_registration
-from sweep import sender_domain, SPAM_DOMAIN_RULE_NAME
+import mailbox_io
+from accounts import load_accounts
+from common import extract_fields, get_bool_setting, load_config, parse_message, printable, run_safely
+from rules import compile_rules, first_match
+from sweep import domain_status
 
 
 def describe_structure(msg, indent=""):
@@ -63,85 +49,54 @@ def describe_structure(msg, indent=""):
     return lines
 
 
-def parse_index() -> "int | None":
+def parse_index() -> Optional[int]:
     try:
         return int(sys.argv[1]) if len(sys.argv) > 1 else None
     except ValueError:
-        raise SystemExit("Usage: python3 debug_spam.py [message_index]")
+        raise SystemExit("Usage: python3 debug_spam.py [message_number]")
 
 
-def run(only_index=None):
+def run(only: Optional[int] = None) -> None:
     config = load_config()
-    rules = compile_rules(config)
-    print(f"Loaded {len(rules)} enabled/valid rule(s): {[r.name for r in rules]}")
-    print()
+    rules, mistakes = compile_rules(config.get("rules", []))
+    found, wrong = load_accounts(config)
+    forever = get_bool_setting(config, "spam_domain_perm_delete")
+    print(f"{len(rules)} working rule(s) switched on.")
+    for text in wrong + mistakes:
+        print(text)
 
-    imap = get_imap_connection()
-    try:
-        spam_folder = select_spam_folder(imap)
-        print(f"Spam folder: {spam_folder}")
-
-        status, data = imap.uid("search", None, "ALL")
-        if status != "OK":
-            print(f"IMAP search failed (status={status})")
-            return
-
-        uids = data[0].split()
-        print(f"{len(uids)} message(s) currently in Spam.")
-        print()
-
-        for i, uid in enumerate(uids):
-            if only_index is not None and i != only_index:
-                continue
-
-            status, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
-            if status != "OK" or not msg_data or msg_data[0] is None:
-                print(f"[{i}] uid={uid.decode()} FAILED TO FETCH")
-                continue
-
-            try:
-                msg = parse_message(msg_data[0][1])
+    number = 0
+    for account in found:
+        if not account.enabled:
+            print(f"\n{account.folder}: off")
+            continue
+        with mailbox_io.opened(account) as box:
+            uids = box.uids()
+            print(f"\n{account.folder}: {len(uids)} message(s)")
+            for uid in uids:
+                number += 1
+                if only is not None and number != only:
+                    continue
+                raw = box.read(uid)
+                if raw is None:
+                    continue
+                msg = parse_message(raw)
                 fields = extract_fields(msg)
-                rule = match_rule(fields, rules)
-                matched = rule.name if rule else None
-            except Exception as e:
-                print(f"[{i}] uid={uid.decode()} FAILED TO PROCESS: {e}")
-                continue
-
-            domain = sender_domain(fields["from"])
-            try:
-                registration_status = check_domain_registration(domain) if domain else "unknown"
-            except Exception as e:
-                registration_status = f"errored: {e}"
-
-            would_delete_as_spam_domain = registration_status == "unregistered"
-            effective_verdict = SPAM_DOMAIN_RULE_NAME if would_delete_as_spam_domain else matched
-
-            print(f"[{i}] uid={uid.decode()}")
-            print(f"    Subject: {fields['subject']!r}")
-            print(f"    From:    {fields['from']!r}")
-            print(f"    Spam Domain check: {registration_status}"
-                  + ("  <-- sweep.py would delete this, skipping config.json rules entirely" if would_delete_as_spam_domain else ""))
-            print(f"    Config.json rule match: {matched}"
-                  + (f" ({'permanent delete' if rule.perm_delete else 'Trash'})" if rule else ""))
-            print(f"    Effective verdict (what sweep.py would actually do): {effective_verdict}")
-            print(f"    Body length: {len(fields['body'])}")
-            print(f"    Body preview: {fields['body'][:150]!r}")
-
-            if only_index is not None:
-                print()
-                print("    -- structure --")
-                for line in describe_structure(msg):
-                    print("    " + line)
-
-            print()
-
-    finally:
-        try:
-            imap.close()
-        except Exception:
-            pass
-        imap.logout()
+                status = domain_status(fields["from"])
+                rule = first_match(fields, rules, lambda r: print(f'    The rule "{r.name}" is too slow.'))
+                if status == "unregistered":
+                    verdict = "deleted permanently: " if forever else "moved to Trash: "
+                    verdict += "the sender's domain doesn't exist"
+                else:
+                    verdict = f"moved to Trash by the rule {rule.name}" if rule else "left alone"
+                print(f"\n[{number}] {printable(fields['subject'])}")
+                print(f"    From:         {printable(fields['from'])}")
+                print(f"    Domain check: {status}")
+                print(f"    First rule:   {rule.name if rule else 'none'}")
+                print(f"    Would be:     {verdict}")
+                print(f"    Text:         {len(fields['body'])} characters: {printable(fields['body'], 150)}")
+                if only is not None:
+                    print("\n".join("    " + line for line in describe_structure(msg)))
 
 
 if __name__ == "__main__":

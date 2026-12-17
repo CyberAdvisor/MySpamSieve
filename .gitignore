@@ -3,6 +3,11 @@ credentials.json
 *.log
 log.jsonl
 config.json
+config.before-2.0.json
+config.last-good.json
+state.json
+*.lock
+.new-*.tmp
 __pycache__/
 
 # Claude's notes and other local-only files (see ../CLAUDE.md)
