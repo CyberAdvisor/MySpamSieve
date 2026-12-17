@@ -19,7 +19,7 @@ gone, so a failed send loses nothing.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: One email covers Gmail and iCloud. Mail caught by rules is counted
+  - v2.0.0 (2026-12-17): One email covers Gmail and iCloud. Mail caught by rules is counted
     for each rule, and listed too if that rule's list_in_digest is on. Rules
     from 1.x without it still follow rule_deleted_summary_only. An account
     that can't be read no longer stops the digest; it says so instead. Sent

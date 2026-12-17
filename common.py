@@ -5,7 +5,7 @@ running a script so that whatever stops it is reported.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: Rules moved to rules.py, sign-in to accounts.py, and everything
+  - v2.0.0 (2026-12-17): Rules moved to rules.py, sign-in to accounts.py, and everything
     that talks to a mail server to mailbox.py. Added locks, so that two runs
     can't clash and a run can't undo a settings change made while it's going;
     a copy of config.json from before 2.0 and of the last one that could be

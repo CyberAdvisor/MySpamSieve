@@ -23,7 +23,7 @@ number it caught is added to its "total_hits".
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: Cleans iCloud Junk as well as Gmail Spam. Rules only move mail to
+  - v2.0.0 (2026-12-17): Cleans iCloud Junk as well as Gmail Spam. Rules only move mail to
     Trash; a rule's perm_delete is ignored. Only one sweep or digest runs at
     a time. last_hit dates no longer overwrite settings changed meanwhile.
   - v1.1.2 (2026-12-12): Docstring and comments describe the Spam Domain

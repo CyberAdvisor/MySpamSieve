@@ -8,8 +8,6 @@ It is part of the "My" family of free utilities from [Michael Lines](https://mic
 
 Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or [Upgrading from MySpammy](#upgrading-from-myspammy) if you set it up under its old name. [CHANGELOG.md](CHANGELOG.md) lists what has changed in each version.
 
-> **2.0 is being tested.** It has been tested on pretend mail servers, and its first use on real mail is under way. For the released version, use [1.1.6](https://github.com/CyberAdvisor/MySpamSieve/releases/tag/v1.1.6).
-
 ---
 
 ## Overview
@@ -21,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.0 (in testing)
+- **Version:** 2.0.0
 
 ---
 
@@ -221,18 +219,55 @@ Problems are shown on **Home** and in the next digest, in plain words, with what
 
 ## Upgrading from 1.x
 
-Your rules, settings and existing Shortcuts keep working. What's different:
+### What's new in 2.0
 
-- **Rules never delete permanently.** `perm_delete` on a rule is ignored, and its matches go to Trash.
-- **The digest** lists or counts a rule's messages by that rule's own switch. Until you save a rule in the control panel, it keeps doing what 1.x did.
-- **Rules may catch a little more,** because a subject split over two lines is now matched as you see it.
+- **iCloud Junk** is cleaned as well as Gmail Spam, with the same rules.
+- **A control panel** in your browser shows what was deleted and what's left, and lets you sweep, send the digest, trash single messages and change rules and settings.
+- **Better rules:** several conditions, exceptions and plain matching, and **Try it** to see what a rule would catch before you save it.
+- **One daily Shortcut** does the sweep and the digest, and missed runs are reported.
+- **App passwords** are kept in the Mac's Keychain instead of a plain text file.
 
-Steps, after [updating](INSTALL.md#updating):
+### What changes for you
 
-1. Open the control panel and choose **Settings**. Under **Gmail Spam**, choose **Save and test sign-in** to move your app password to the Keychain. Leave the password box empty: it uses the one in `credentials.json`.
-2. Use **Delete credentials.json** when it's offered.
-3. If you want it, add iCloud in the same place.
-4. Replace the two daily automations with one that runs `daily.py` (see [INSTALL.md](INSTALL.md), step 6), and turn the old ones off. Until you do, the old ones still work.
+Your rules, settings and existing Shortcuts keep working. Three things behave differently:
+
+- **Rules never delete permanently.** `perm_delete` on a rule is ignored, and its matches go to Trash. Mail from nonexistent domains still follows `spam_domain_perm_delete`.
+- **The digest** covers both accounts, and lists or counts a rule's messages by that rule's own switch. Until you save a rule in the control panel, it keeps doing what 1.x did.
+- **Rules may catch a little more,** because a From, To or Subject split over two lines is now matched as you see it.
+
+### Steps to update
+
+1. Get the new version:
+
+   ```bash
+   cd ~/Documents/Projects/MySpamSieve && git pull
+   ```
+
+2. Make the control panel's Shortcut ([INSTALL.md](INSTALL.md), step 3) and run it.
+3. In the control panel, choose **Settings**. Under **Gmail Spam**, leave the app password empty and choose **Save and test sign-in**. This copies the password from `credentials.json` to the Keychain.
+4. Choose **Delete credentials.json** when it's offered.
+5. If you want iCloud too, add it under **iCloud Junk** ([INSTALL.md](INSTALL.md), step 4).
+6. On **Home**, choose **Sweep now**, then **Send digest now**, and check that both are as you expect.
+7. In **Shortcuts**, open **Spam Sweep** and replace what's in its Run Shell Script box with:
+
+   ```bash
+   cd ~/Documents/Projects/MySpamSieve && /Library/Developer/CommandLineTools/usr/bin/python3 daily.py >> run.log 2>&1
+   ```
+
+   Its automation then runs both the sweep and the digest, at the same time as before.
+8. Under **Automation**, turn off the one for **Spam Digest**, or you'll get a second, nearly empty digest each day.
+
+Steps 2 to 8 can wait: until you do them, the two old Shortcuts carry on with Gmail as before.
+
+### Going back to 1.1.6
+
+```bash
+cd ~/Documents/Projects/MySpamSieve && git checkout v1.1.6
+```
+
+1.1.6 needs `credentials.json`, and skips any rule saved in the control panel, so make a copy of `config.json` before step 3 if you might go back. 2.0 also keeps one, `config.before-2.0.json`, the first time it changes your settings. Put your old Shortcuts back as well.
+
+---
 
 ## Upgrading from MySpammy
 

@@ -1,7 +1,5 @@
 # Installation
 
-These steps are for 2.0, which is still being tested. For the released version, follow the guide in [1.1.6](https://github.com/CyberAdvisor/MySpamSieve/blob/v1.1.6/INSTALL.md).
-
 ## Requirements
 
 - A Mac with the **Shortcuts** app (macOS 12 Monterey or later)
@@ -17,7 +15,7 @@ Nothing else: My Spam Sieve uses only Python's standard library.
 ### Step 1 — Get the files
 
 ```bash
-cd ~/Documents/Projects && git clone -b spam-sieve-2.0 https://github.com/CyberAdvisor/MySpamSieve.git
+cd ~/Documents/Projects && git clone https://github.com/CyberAdvisor/MySpamSieve.git
 ```
 
 This creates `~/Documents/Projects/MySpamSieve`. Everything runs from this one folder, and your settings and logs are kept in it.
@@ -90,4 +88,4 @@ The Mac has to be on, awake and logged in at that time. If a run is missed, the 
 cd ~/Documents/Projects/MySpamSieve && git pull
 ```
 
-The next run uses the new version. Your settings, rules, app passwords and logs are not touched. If the control panel is open, close it and open it again. Before updating, read [CHANGELOG.md](CHANGELOG.md) for anything you need to do; coming from 1.x, follow [Upgrading from 1.x](README.md#upgrading-from-1x).
+The next run uses the new version. Your settings, rules, app passwords and logs are not touched. If the control panel is open, close it and open it again. Before updating, read [CHANGELOG.md](CHANGELOG.md) for anything you need to do; coming from 1.x, follow [Steps to update](README.md#steps-to-update) in the README.

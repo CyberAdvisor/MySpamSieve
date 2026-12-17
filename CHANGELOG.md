@@ -4,9 +4,9 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
-## [2.0.0] — in testing
+## [2.0.0] — 2026-12-17
 
-Not released yet: it's on the branch `spam-sieve-2.0`.
+iCloud as well as Gmail, a control panel, and rules that never delete permanently. **Existing setups:** see "Upgrading from 1.x" in the README. Your rules, settings and Shortcuts keep working.
 
 ### Added
 - **iCloud Junk** is cleaned as well as Gmail Spam, with the same rules.

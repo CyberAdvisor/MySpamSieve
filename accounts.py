@@ -11,7 +11,7 @@ from 1.x's credentials.json, so the daily run carries on after updating.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file. load_credentials() moved here from common.py.
+  - v2.0.0 (2026-12-17): New file. load_credentials() moved here from common.py.
 """
 import json
 from dataclasses import dataclass

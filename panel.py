@@ -16,7 +16,7 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file.
+  - v2.0.0 (2026-12-17): New file.
 """
 import contextlib
 import hashlib

@@ -7,7 +7,7 @@ command line, where other programs could see it, nor in a file or a log.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file.
+  - v2.0.0 (2026-12-17): New file.
 """
 import re
 import subprocess

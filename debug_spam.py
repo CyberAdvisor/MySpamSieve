@@ -13,7 +13,7 @@ Usage:
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: Covers both accounts and the new rules.
+  - v2.0.0 (2026-12-17): Covers both accounts and the new rules.
   - v1.1.0 (2026-12-12): Prints which folder is Spam (found by its \\Junk
     flag), reports the per-rule perm_delete that sweep.py would apply, and
     shows the Spam Domain check's new "malformed" verdict.

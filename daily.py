@@ -10,7 +10,7 @@ says what went wrong.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file. Replaces 1.x's two Shortcuts with one.
+  - v2.0.0 (2026-12-17): New file. Replaces 1.x's two Shortcuts with one.
 """
 import sys
 from datetime import datetime, timedelta, timezone

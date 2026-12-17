@@ -21,7 +21,7 @@ caught in the digest; false gives only a count.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file. Rule checking moved here from common.py. Added several
+  - v2.0.0 (2026-12-17): New file. Rule checking moved here from common.py. Added several
     conditions, exceptions and plain matches. Rules only use Trash. A rule
     that takes too long on one message is dropped for that run.
 """

@@ -16,7 +16,7 @@ app had marked as deleted.
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: New file. Finding Spam and deleting from Gmail moved here from
+  - v2.0.0 (2026-12-17): New file. Finding Spam and deleting from Gmail moved here from
     common.py. Added iCloud. The folder is no longer closed with CLOSE, which
     could remove messages that 1.x hadn't chosen.
 """
