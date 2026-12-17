@@ -4,6 +4,11 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.4] — 2026-12-17
+
+### Changed
+- Home no longer lists messages while **Sweep now** is running. The lists come back with the final results, once the sweep has finished and what's left in Spam and Junk has been read.
+
 ## [2.0.3] — 2026-12-17
 
 ### Changed

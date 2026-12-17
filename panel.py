@@ -16,6 +16,8 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 2.0.0
 
 Change log:
+  - v2.0.4 (2026-12-17): Tells the page when a sweep's results aren't all in yet, so it
+    can keep the messages hidden until they are.
   - v2.0.3 (2026-12-17): The version is on every screen, linked to the README.
   - v2.0.2 (2026-12-17): If config.json has gone, offers the last version that worked
     instead of starting with no rules.
@@ -83,6 +85,7 @@ class Work:
         self.lock = threading.Lock()
         self.reading, self.again, self.read_at, self.left = False, False, None, []
         self.running, self.finished = None, None  # "sweep"/"digest"; {"n", "ok", "text"}
+        self.settling = False  # a sweep has finished, but what it left hasn't been read yet
         self.count = 0
 
     def read_mail(self) -> None:
@@ -103,7 +106,7 @@ class Work:
             with self.lock:
                 self.left, self.read_at = left, time.time()
                 if not self.again:
-                    self.reading = False
+                    self.reading = self.settling = False
                     return
                 self.again = False
 
@@ -144,6 +147,8 @@ class Work:
             with self.lock:
                 self.count += 1
                 self.running, self.finished = None, {"n": self.count, "ok": ok, "text": text}
+                if what == "sweep":
+                    self.settling, self.again = True, self.reading  # a reading already under way may be out of date
         self.read_mail()
 
 
@@ -273,14 +278,14 @@ def state() -> dict:
                       "problem": result.get("problem") if account and account.enabled else None})
     recipient = config.get("digest_recipient")
     with work.lock:
-        running, finished = work.running, work.finished
+        running, finished, settling = work.running, work.finished, work.settling
     return {
         "accounts": shown, "wrong": wrong,
         "rules": [rule_view(r, n, config) for n, r in enumerate(config.get("rules", []), 1)], "revision": revision(config),
         "recipient": recipient if isinstance(recipient, str) and recipient != "you@example.com" else "",
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
         "missed": daily.missed_since(datetime.now(timezone.utc)), "problems": [_problem(x) for x in common.read_error_log()][-100:][::-1],
-        "deleted": _deleted(), "left": _left(), "running": running, "finished": finished,
+        "deleted": _deleted(), "left": _left(), "running": running, "finished": finished, "settling": settling,
         "oldFile": os.path.exists(common.CREDENTIALS_PATH) and "gmail" in given}
 
 

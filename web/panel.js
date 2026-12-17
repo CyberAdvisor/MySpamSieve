@@ -103,7 +103,7 @@ async function poll() {
     }
   }
   clearTimeout(polling);
-  polling = setTimeout(poll, data && (data.running || data.left.reading) ? 1000 : 20000);
+  polling = setTimeout(poll, data && (data.running || data.settling || data.left.reading) ? 1000 : 20000);
 }
 
 // ---- Home
@@ -128,17 +128,19 @@ function more(key, count, limit) {
 function home() {
   const total = data.deleted.reduce((n, g) => n + g.count, 0), left = data.left, on = data.accounts.some((a) => a.on), nothing = !data.accounts.some((a) => a.set);
   const some = (key, list, limit) => (ui.open[key] ? list : list.slice(0, limit));
+  const sweeping = data.running === 'sweep', waiting = sweeping || data.settling; // the messages stay hidden until the results are all in
   return [
     h('div', { class: 'top' }, h('div', null, h('h1', null, 'Home'), quiet(`Last sweep: ${data.swept || 'not yet'}. Last digest: ${data.sent || 'not yet'}.`)),
       h('div', { class: 'buttons' }, button('sweep', data.running === 'sweep' ? 'Sweeping…' : 'Sweep now', () => run('sweep'), 'main', { disabled: Boolean(busy || data.running || !on) }),
         button('digest', data.running === 'digest' ? 'Sending…' : 'Send digest now', () => run('digest'), null, { disabled: Boolean(busy || data.running || nothing) }))),
     errorLine(), ...trouble(),
     nothing ? h('section', { class: 'card' }, h('h2', null, 'Start here'), h('p', null, 'Add your Gmail or iCloud account in Settings. Nothing is cleaned until you do.'), h('div', { class: 'buttons' }, button('begin', 'Go to Settings', () => go('settings'), 'main'))) : null,
-    h('section', { class: 'stack' }, h('h2', null, `Deleted since the last digest: ${total}`),
+    waiting ? h('section', { class: 'stack' }, h('p', { role: 'status' }, sweeping ? 'Sweeping your Spam and Junk. The results will show here when it’s finished.' : 'Reading what’s left. This can take a minute.')) : null,
+    waiting ? null : h('section', { class: 'stack' }, h('h2', null, `Deleted since the last digest: ${total}`),
       total ? data.deleted.map((g) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, g.why), h('span', { class: 'quiet' }, ` · ${g.note || g.count}`),
         some(g.why, g.mail, 5).map((m) => h('div', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from} · ${m.account}, ${m.forever ? 'deleted permanently' : 'in Trash'}`))), more(g.why, g.mail.length, 5))))
         : quiet('Nothing.')),
-    h('section', { class: 'stack' }, h('div', { class: 'top' }, h('h2', null, left.read ? `Still in Spam and Junk: ${left.folders.reduce((n, f) => n + f.total, 0)}` : 'Still in Spam and Junk'),
+    waiting ? null : h('section', { class: 'stack' }, h('div', { class: 'top' }, h('h2', null, left.read ? `Still in Spam and Junk: ${left.folders.reduce((n, f) => n + f.total, 0)}` : 'Still in Spam and Junk'),
       nothing ? null : button('read', left.reading ? 'Reading…' : 'Check again', async () => { if (await act('read')) poll(); }, 'link', { disabled: Boolean(busy || left.reading) })),
     left.read ? quiet('If one is real, move it to your Inbox in your mail app.') : quiet(nothing ? 'No account is set up yet.' : 'Reading your Spam. This can take a minute.'),
     left.folders.map((f) => [f.problem && !data.accounts.some((a) => a.problem && a.folder === f.folder) ? h('p', { class: 'problem' }, `${f.folder}: ${f.problem}`) : null,

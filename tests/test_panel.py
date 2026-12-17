@@ -173,6 +173,21 @@ class Panel(pretend.Case):
         self.assertIn("Prize: 2\n", open(os.path.join(PLACE, "pretend-sent.txt")).read())
         self.assertIsNone(state["daily"])
 
+    def test_a_sweep_is_settling_until_whats_left_is_read(self):
+        self.open()
+        self.read()
+        self.assertFalse(self.state()["settling"])
+        send = pretend._Handler.send
+        slow = mock.patch.object(pretend._Handler, "send", lambda h, data: (time.sleep(0.02), send(h, data)))  # so the reading can be seen
+        slow.start()
+        self.addCleanup(slow.stop)
+        self.assertEqual(self.ask("run", {"what": "sweep"})[0], 200)
+        seen = []
+        self.until(lambda s: seen.append(s) or not (s["running"] or s["settling"]))
+        self.assertTrue(any(s["settling"] for s in seen))
+        self.assertEqual([f["total"] for f in seen[-1]["left"]["folders"]], [1, 1])  # never the list from before the sweep
+        self.assertFalse(self.ran("digest")["settling"])
+
     def test_trouble_is_shown_and_clears_once_fixed(self):
         self.open(passwords={**PASSWORDS, "me@icloud.example": "wrong"})
         state = self.ran("sweep")

@@ -19,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.3
+- **Version:** 2.0.4
 
 ---
 
@@ -64,6 +64,7 @@ cd ~/Documents/Projects/MySpamSieve && python3 panel.py
 ### Home
 
 - **Sweep now** cleans your accounts straight away. **Send digest now** emails the digest. Each digest covers only what's new since the last one, however it was sent.
+- While a sweep runs, the lists of messages are hidden. They come back with the final results, once what's left has been read.
 - **Deleted since the last digest** lists what each rule caught. Mail from nonexistent domains is only counted.
 - **Still in Spam and Junk** lists what's left. **Trash it** moves one message to Trash. **Make a rule** starts a rule from that message. If a message is real, move it to your Inbox in your mail app.
 - **Problems** shows anything that went wrong, and what to do about it.
