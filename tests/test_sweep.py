@@ -59,7 +59,7 @@ class Sweep(pretend.Case):
         gmail, icloud = self.both([message(subject="A prize")])
         self.config([PRIZE])
         for break_it, words in ((lambda: setattr(gmail, "password", "x"), "refused the app password"),
-                                (lambda: self.saved.pop("me@gmail.com"), "no saved app password"),
+                                (lambda: self.saved.pop("me@gmail.example"), "no saved app password"),
                                 (lambda: setattr(gmail, "fault", ("^LIST", "before")), "connection dropped"),
                                 (lambda: gmail.folders.pop(gmail.spam), "Show in IMAP")):
             icloud.add("Junk", message(subject="A prize"))
@@ -68,7 +68,7 @@ class Sweep(pretend.Case):
             self.assertFalse(sweep.run())
             self.assertEqual(icloud.subjects("Junk"), [])
             self.assertIn(words, self.problems())
-            gmail.password, self.saved["me@gmail.com"] = pretend.PASSWORDS["me@gmail.com"], pretend.PASSWORDS["me@gmail.com"]
+            gmail.password, self.saved["me@gmail.example"] = pretend.PASSWORDS["me@gmail.example"], pretend.PASSWORDS["me@gmail.example"]
             gmail.folders.setdefault(gmail.spam, [])
             self.assertTrue(before)
 
@@ -84,8 +84,8 @@ class Sweep(pretend.Case):
     def test_updating_from_1x_carries_on(self):
         gmail = self.server("gmail", [message(subject="A prize")])
         self.saved.clear()
-        json.dump({"email": "me@gmail.com", "app_password": pretend.PASSWORDS["me@gmail.com"]}, open(common.CREDENTIALS_PATH, "w"))
-        old = {"digest_recipient": "me@gmail.com", "rules": [{"name": "Old", "field": "subject", "pattern": "pri[zs]e"}]}
+        json.dump({"email": "me@gmail.example", "app_password": pretend.PASSWORDS["me@gmail.example"]}, open(common.CREDENTIALS_PATH, "w"))
+        old = {"digest_recipient": "me@gmail.example", "rules": [{"name": "Old", "field": "subject", "pattern": "pri[zs]e"}]}
         json.dump(old, open(common.CONFIG_PATH, "w"))
         self.assertTrue(sweep.run())
         self.assertEqual(gmail.subjects(gmail.trash), ["A prize"])

@@ -2,6 +2,7 @@
 iCloud were seen to behave. No test contacts a real account, the Keychain or
 DNS, and all run on a copy of the program in a temporary folder, so the real
 settings and logs are never touched."""
+import atexit
 import contextlib
 import glob
 import imaplib
@@ -17,10 +18,14 @@ import threading
 import unittest
 from unittest import mock
 
+from tests.stand_ins import only_this_mac  # noqa: F401  first, so nothing real can be reached
+
 SOURCE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLACE = tempfile.mkdtemp(prefix="spam-sieve-tests-")
+atexit.register(shutil.rmtree, PLACE, ignore_errors=True)
 for _name in glob.glob(os.path.join(SOURCE, "*.py")) + [os.path.join(SOURCE, "VERSION")]:
     shutil.copy(_name, PLACE)
+shutil.copytree(os.path.join(SOURCE, "web"), os.path.join(PLACE, "web"))
 sys.path.insert(0, PLACE)
 sys.dont_write_bytecode = True
 
@@ -32,11 +37,11 @@ import keychain  # noqa: E402
 import mailbox_io  # noqa: E402
 
 assert common.BASE_DIR == os.path.realpath(PLACE) or common.BASE_DIR == PLACE
-PASSWORDS = {"me@gmail.com": "abcdabcdabcdabcd", "me@icloud.com": "abcd-efgh-ijkl-mnop"}
+PASSWORDS = {"me@gmail.example": "abcdabcdabcdabcd", "me@icloud.example": "abcd-efgh-ijkl-mnop"}
 KEEP = {os.path.basename(p) for p in glob.glob(os.path.join(PLACE, "*"))}
 
 
-def message(sender="Someone <a@shop.example>", subject="Hello", body="Plain text", to="me@icloud.com", extra=""):
+def message(sender="Someone <a@shop.example>", subject="Hello", body="Plain text", to="me@icloud.example", extra=""):
     return (f"Received: from sender.example\r\nFrom: {sender}\r\nTo: {to}\r\nSubject: {subject}\r\n{extra}"
             f"Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n").encode("utf-8")
 
@@ -58,7 +63,7 @@ class MailServer(socketserver.ThreadingTCPServer):
     def __init__(self, kind, spam=()):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.kind, self.log, self.fault, self.always = kind, [], None, False
-        self.password = PASSWORDS["me@gmail.com" if kind == "gmail" else "me@icloud.com"]
+        self.password = PASSWORDS["me@gmail.example" if kind == "gmail" else "me@icloud.example"]
         self.login, self.refusal = None, "[AUTHENTICATIONFAILED] bad login"
         self.validity, self.next, self.able = 7, 100, b" UIDPLUS" if kind == "icloud" else b" UIDPLUS MOVE X-GM-EXT-1"
         self.says_copyuid, self.spoil, self.lose_copies, self.chatty = True, None, False, True
@@ -248,8 +253,8 @@ class Case(unittest.TestCase):
         return server
 
     def config(self, rules=(), kinds=None, **more):
-        address = {"gmail": "me@gmail.com", "icloud": "me@icloud.com"}
-        value = {"digest_recipient": "me@gmail.com", "rules": list(rules),
+        address = {"gmail": "me@gmail.example", "icloud": "me@icloud.example"}
+        value = {"digest_recipient": "me@gmail.example", "rules": list(rules),
                  "accounts": {k: {"address": address[k], "enabled": True} for k in (kinds or self.servers)}, **more}
         with open(common.CONFIG_PATH, "w") as f:
             json.dump(value, f)
@@ -264,10 +269,6 @@ class Case(unittest.TestCase):
 
     def problems(self):
         return "\n".join(common.read_error_log())
-
-
-def tearDownModule():
-    shutil.rmtree(PLACE, ignore_errors=True)
 
 
 def rule(name, field, pattern, match="contains", **more):

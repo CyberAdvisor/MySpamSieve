@@ -24,15 +24,19 @@ WAIT = 600                     # seconds to let a run started by hand finish fir
 MISSED = timedelta(hours=36)   # longer than this since the last daily run means one was missed
 
 
-def missed(now: datetime) -> Optional[str]:
-    """What to say if daily runs were missed, or None."""
+def missed_since(now: datetime) -> Optional[str]:
+    """When the last daily run was, if it's so long ago that one was missed."""
     try:
         last = datetime.fromisoformat(load_state()["daily"]["at"])
-        if now - last <= MISSED:
-            return None
+        return last.astimezone(MOUNTAIN_TZ).strftime("%Y-%m-%d %H:%M") if now - last > MISSED else None
     except (KeyError, TypeError, ValueError):
-        return None  # the first daily run
-    return (f"No daily run since {last.astimezone(MOUNTAIN_TZ).strftime('%Y-%m-%d %H:%M')}, until this one. The Mac was probably "
+        return None  # there hasn't been one yet
+
+
+def missed(now: datetime) -> Optional[str]:
+    """What the digest says if daily runs were missed, or None."""
+    last = missed_since(now)
+    return last and (f"No daily run since {last}, until this one. The Mac was probably "
             "off, asleep or logged out. If it wasn't, check the automation in the Shortcuts app.")
 
 

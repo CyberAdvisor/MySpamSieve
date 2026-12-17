@@ -15,6 +15,9 @@ Every condition in "all" must match. Any one exception stops the rule.
 case-sensitive. A match always moves the message to Trash: 1.x's
 "perm_delete" on a rule is ignored.
 
+"list_in_digest": true lists the sender and subject of each message the rule
+caught in the digest; false gives only a count.
+
 Version: 2.0.0
 
 Change log:
@@ -115,6 +118,16 @@ def compile_rules(items: list) -> tuple[list[Rule], list[str]]:
         names.add(name)
         ready.append(rule)
     return ready, wrong
+
+
+def listed_in_digest(item: dict, config: dict) -> bool:
+    """Whether the digest lists each message a rule caught, or only counts
+    them. A rule from 1.x, which has no such setting, keeps what 1.x did:
+    mail was listed, except permanently deleted mail if
+    rule_deleted_summary_only was on."""
+    if "list_in_digest" in item:
+        return item["list_in_digest"] is True
+    return not (item.get("perm_delete") is True and config.get("rule_deleted_summary_only") is True)
 
 
 class _Slow(Exception):

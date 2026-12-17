@@ -9,7 +9,7 @@ import daily
 import digest
 import sweep
 
-PRIZE = rule("Prize", "subject", "prize")
+PRIZE = rule("Prize", "subject", "prize", list_in_digest=False)
 GONE = "X <a@gone-away.example>"
 
 
@@ -33,6 +33,16 @@ class Digest(pretend.Case):
         self.assertIn("Problems: 0", text)
         self.assertNotIn("prize 1", text)
         self.assertEqual(self.post.sent[0][0], "gmail")
+
+    def test_a_rule_can_list_its_messages(self):
+        sweep.run()
+        old = {k: v for k, v in PRIZE.items() if k != "list_in_digest"}  # as 1.x saved it
+        for item, summary, shown in (({**old, "list_in_digest": True}, True, True), (old, False, True), ({**old, "perm_delete": True}, False, True),
+                                     ({**old, "perm_delete": True}, True, False), ({**old, "list_in_digest": "yes"}, False, False)):
+            body = digest.build_digest_body(self.records(), [], [], None, digest.rules_listed({"rules": [item, 7], "rule_deleted_summary_only": summary}))
+            self.assertIn("  Prize: 3 (Gmail 2, iCloud 1)\n", body)
+            self.assertEqual("      Someone <a@shop.example> | prize 1\n" in body, shown, (item, summary))
+            self.assertNotIn("Nowhere", body)
 
     def test_only_whats_new(self):
         sweep.run()

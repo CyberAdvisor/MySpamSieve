@@ -10,16 +10,18 @@ it was started. The records it covers are cleared only once the email has
 gone, so a failed send loses nothing.
 
   - Problems: the lines in errors.log
-  - Moved to Trash: a count for each rule, and for the nonexistent-domain
-    check if that's set to use Trash
+  - Moved to Trash: a count for each rule, with each message's sender and
+    subject if the rule's "list_in_digest" is on. Also a count for the
+    nonexistent-domain check, if that's set to use Trash
   - Deleted permanently: a count, for the nonexistent-domain check
   - Still in Spam and Junk: sender and subject
 
 Version: 2.0.0
 
 Change log:
-  - v2.0.0: One email covers Gmail and iCloud. Mail caught by rules is a count
-    for each rule, so rule_deleted_summary_only is no longer used. An account
+  - v2.0.0: One email covers Gmail and iCloud. Mail caught by rules is counted
+    for each rule, and listed too if that rule's list_in_digest is on. Rules
+    from 1.x without it still follow rule_deleted_summary_only. An account
     that can't be read no longer stops the digest; it says so instead. Sent
     from iCloud if Gmail isn't set up or refuses the sign-in. Clears only
     what the email covered.
@@ -28,7 +30,7 @@ Change log:
     README's numbered setup sections moved to INSTALL.md.
   - v1.1.0 (2026-12-12): Renamed to My Spam Sieve: the digest subject is
     now "My Spam Sieve Digest v..." and its first line "My Spam Sieve v...".
-    When Spam holds more than MAX_REMAINING_LISTED messages, the newest are
+    When Spam holds more than MAX_LISTED messages, the newest are
     listed (it was the oldest). The Spam folder is found by its \\Junk flag.
     A digest_recipient that isn't an email address stops the run with a
     plain message. Anything that stops the run is recorded in errors.log in
@@ -74,28 +76,29 @@ from common import (
     read_log_entries,
     run_safely,
 )
+from rules import listed_in_digest
 from sweep import SPAM_DOMAIN_RULE_NAME
 
-MAX_REMAINING_LISTED = 200  # for each account, so a huge Spam folder doesn't swamp the email
+MAX_LISTED = 200  # for each account or rule, so a lot of spam doesn't swamp the email
 SMTP_TIMEOUT = 60
 
 
 def list_remaining(account: Account) -> dict:
     """What's still in one account's Spam, newest last: {"account", "total",
-    "mail": [{"from", "subject"}]}, or {"account", "problem"}."""
+    "mail": [{"from", "subject", "to", "body"}]}, or {"account", "problem"}."""
     mail = []
     try:
         with mailbox_io.opened(account) as box:
             uids = box.uids()
-            for uid in uids[-MAX_REMAINING_LISTED:]:
+            for uid in uids[-MAX_LISTED:]:
                 raw = box.read(uid)
                 if raw is None:
                     continue
                 try:
                     fields = extract_fields(parse_message(raw))
                 except Exception:
-                    fields = {"from": "(couldn't be read)", "subject": "(couldn't be read)"}
-                mail.append({"from": fields["from"], "subject": fields["subject"]})
+                    fields = {"from": "(couldn't be read)", "subject": "(couldn't be read)", "to": "", "body": ""}
+                mail.append(fields)
     except Exception as e:
         return {"account": account, "problem": describe_failure(e)}
     return {"account": account, "total": len(uids), "mail": mail}
@@ -107,8 +110,20 @@ def _by_account(entries: list[dict]) -> str:
     return "(" + ", ".join(f"{label} {n}" for label, n in sorted(counts.items())) + ")"
 
 
-def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list[str], missed: Optional[str] = None) -> str:
-    """Build the plain-text digest."""
+def by_domain(entry: dict) -> bool:
+    """Whether the nonexistent-domain check caught it. 1.x only gave it a name."""
+    return entry.get("check") == "domain" or ("check" not in entry and entry.get("matched_rule") == SPAM_DOMAIN_RULE_NAME)
+
+
+def rules_listed(config: dict) -> frozenset:
+    """The names of the rules whose messages are shown one by one."""
+    return frozenset(printable(r.get("name")) for r in config.get("rules", []) if isinstance(r, dict) and listed_in_digest(r, config))
+
+
+def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list[str], missed: Optional[str] = None,
+                      listed: frozenset = frozenset()) -> str:
+    """Build the plain-text digest. `listed` holds the names of the rules whose
+    messages are shown one by one."""
     lines = [f"My Spam Sieve v{PROJECT_VERSION} digest, {local_timestamp()}", "Covers everything since the last digest.", ""]
 
     def section(title: str, content: list[str]) -> None:
@@ -117,9 +132,6 @@ def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list
     if missed:
         problems = [missed] + problems
     section(f"Problems: {len(problems)}", [f"  {p}" for p in problems])
-
-    def by_domain(entry):
-        return entry.get("check") == "domain" or ("check" not in entry and entry.get("matched_rule") == SPAM_DOMAIN_RULE_NAME)
 
     # 1.x's rules could delete permanently, so the first digest after updating may have some.
     for how, title in (("trash", "Moved to Trash"), ("permanent", "Deleted permanently")):
@@ -134,6 +146,10 @@ def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list
                 groups.setdefault(printable(e.get("matched_rule")), []).append(e)
         for name, group in sorted(groups.items(), key=lambda item: -len(item[1])):
             content.append(f"  {name}: {len(group)} {_by_account(group)}")
+            if name in listed:
+                content.extend(f"      {printable(e.get('from'))} | {printable(e.get('subject'))}" for e in group[-MAX_LISTED:])
+                if len(group) > MAX_LISTED:
+                    content.append(f"      (the newest {MAX_LISTED} are listed)")
         section(f"{title}: {len(these)}", content)
 
     for left in remaining:
@@ -218,7 +234,7 @@ def digest(missed: Optional[str] = None) -> bool:
         raise UserFacingError("The digest couldn't be sent, because no mail account is set up. Add Gmail or iCloud in the "
                               "control panel's Settings.")
     remaining = [list_remaining(a) for a in found if a.enabled]
-    sender = send(found, recipient.strip(), build_digest_body(deleted, remaining, problems, missed))
+    sender = send(found, recipient.strip(), build_digest_body(deleted, remaining, problems, missed, rules_listed(config)))
 
     clear_log(covered)
     clear_error_log(len(problems))

@@ -309,9 +309,10 @@ def _sign_in(imap, account: Account, login: str, password: str) -> bool:
 
 
 @contextlib.contextmanager
-def opened(account: Account, may_delete: bool = False):
-    """Yields a Mailbox. Every mail failure comes out as a UserFacingError."""
-    password = accounts.password(account)
+def opened(account: Account, may_delete: bool = False, password: str = ""):
+    """Yields a Mailbox. Every mail failure comes out as a UserFacingError.
+    Uses the saved app password unless given one to try."""
+    password = password or accounts.password(account)
     # Apple accepts the whole address or only the part before the @, depending on the account.
     logins = [account.login or account.address]
     if account.kind == "icloud" and not account.login:
@@ -326,7 +327,9 @@ def opened(account: Account, may_delete: bool = False):
             imap = None
         if imap is None:
             raise refused(account)
-        yield Mailbox(imap, account, may_delete)
+        box = Mailbox(imap, account, may_delete)
+        box.login = login  # the name that worked
+        yield box
     except (OSError, EOFError, imaplib.IMAP4.error) as e:
         raise explain(e, account) from e
     finally:

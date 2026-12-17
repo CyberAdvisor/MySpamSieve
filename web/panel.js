@@ -1,0 +1,285 @@
+'use strict';
+// The control panel's page. Everything from mail or settings is put on the page
+// as text, never as HTML, so nothing in a message can run here.
+const FIELDS = [['from', 'From'], ['subject', 'Subject'], ['to', 'To'], ['body', 'Message text']];
+const KINDS = [['contains', 'contains'], ['is', 'is exactly'], ['address', 'is the address'], ['regex', 'matches pattern']];
+const SCREENS = [['home', 'Home'], ['rules', 'Rules'], ['settings', 'Settings']];
+const PASSWORD = {
+  gmail: ['https://myaccount.google.com/apppasswords', 'Sign in as this account, name it My Spam Sieve, and copy the 16 letters. Needs 2-Step Verification.'],
+  icloud: ['https://account.apple.com/account/manage', 'Under Sign-In and Security, choose App-Specific Passwords, add one called My Spam Sieve, and copy it.'],
+};
+const words = (list, value) => (list.find(([v]) => v === value) || [0, value || '?'])[1];
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+let data = null, session = null, busy = '', timer = 0, polling = 0, seen = 0;
+const ui = { screen: 'home', edit: null, tried: null, error: '', remove: -1, oldFile: false, open: {}, accounts: {}, recipient: null };
+
+function h(tag, props, ...inside) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false || k === 'value') continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...inside.flat(3).filter((x) => x !== null && x !== undefined && x !== false && x !== ''));
+  if (props && 'value' in props) e.value = props.value;
+  return e;
+}
+const button = (id, text, go, kind, more) => h('button', { type: 'button', id, class: kind || null, disabled: Boolean(busy), onclick: go, ...more }, text);
+const pick = (id, label, list, o, key) => h('select', { id, 'aria-label': label, value: o[key], onchange: (e) => { o[key] = e.target.value; ui.tried = null; draw(); } }, list.map(([v, t]) => h('option', { value: v }, t)));
+const onOff = (id, on, label, go) => h('button', { type: 'button', id, class: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': label, disabled: Boolean(busy), onclick: go }, h('span'));
+const quiet = (...text) => h('p', { class: 'quiet' }, ...text);
+const errorLine = () => (ui.error ? h('p', { class: 'problem', role: 'alert', id: 'error' }, ui.error) : null);
+
+function toast(text) {
+  clearTimeout(timer);
+  const place = document.getElementById('toast');
+  place.replaceChildren(text ? h('div', null, text) : '');
+  if (text) timer = setTimeout(() => place.replaceChildren(), 8000);
+}
+
+function closed(why) {
+  clearTimeout(polling); data = null;
+  document.getElementById('side').replaceChildren();
+  document.getElementById('main').replaceChildren(h('h1', null, why),
+    h('p', null, 'Close this page, then open the control panel again with its Shortcut.'),
+    quiet('Your settings are safe, and the daily run carries on without this page.'));
+}
+
+// The settings file can't be read. Nothing else can be shown until it can.
+function unreadable(answer) {
+  clearTimeout(polling); data = null;
+  document.getElementById('side').replaceChildren();
+  document.getElementById('main').replaceChildren(h('h1', null, 'Your settings can’t be read'),
+    h('p', { class: 'problem', role: 'alert' }, answer.problem), h('p', null, 'No mail is deleted until this is put right.'),
+    h('div', { class: 'buttons' }, answer.spare ? button('restore', 'Put back the last settings that worked', async () => { if (await act('restore')) poll(); }, 'main') : null,
+      button('retry', 'Try again', () => location.reload())));
+}
+
+// ---- talking to the program
+
+async function call(name, asked) {
+  let reply;
+  try {
+    reply = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session': session || '' }, body: JSON.stringify(asked || {}) });
+  } catch { closed('The control panel has stopped'); return null; }
+  if (reply.status === 401) { closed('This page needs opening again'); return null; }
+  try { return await reply.json(); } catch { return { problem: 'The answer couldn’t be read. Reload the page and try again.' }; }
+}
+
+/** Ask for a change, then show what's now saved. Returns the answer if it worked. */
+async function act(name, asked, doing) {
+  if (busy) return null;
+  busy = doing || name; ui.error = ''; toast('');
+  if (data) draw();
+  const answer = await call(name, asked);
+  busy = '';
+  if (!answer) return null;
+  if (answer.unreadable) { unreadable(answer); return null; }
+  if (answer.state) data = answer.state;
+  if (answer.problem) {
+    ui.error = answer.problem;
+    if (data) { draw(); document.getElementById('error')?.scrollIntoView({ block: 'nearest' }); } else toast(answer.problem);
+    return null;
+  }
+  if (answer.say) toast(answer.say);
+  if (data) draw();
+  return answer;
+}
+
+/** Keep up with what's going on. This also tells the program the page is still open. */
+async function poll() {
+  clearTimeout(polling);
+  if (!busy) {
+    const answer = await call('state');
+    if (!answer) return;
+    if (!answer.state) { if (answer.unreadable) { unreadable(answer); return; } } else if (!busy) {
+      const changed = JSON.stringify(answer.state) !== JSON.stringify(data), first = !data;
+      data = answer.state;
+      if (first) seen = data.finished ? data.finished.n : 0;
+      if (data.finished && data.finished.n !== seen) {
+        seen = data.finished.n;
+        if (data.finished.ok) toast(data.finished.text); else { ui.error = data.finished.text; if (!ui.edit) ui.screen = 'home'; }
+      }
+      if (changed) draw();
+    }
+  }
+  clearTimeout(polling);
+  polling = setTimeout(poll, data && (data.running || data.left.reading) ? 1000 : 20000);
+}
+
+// ---- Home
+
+function trouble() {
+  const bad = data.accounts.filter((a) => a.problem);
+  const list = [...bad.map((a) => [`${a.folder} wasn’t fully cleaned`, a.problem]), ...data.wrong.map((w) => ['An account needs attention', w])];
+  if (data.missed) list.push(['The daily run was missed', `It last ran on ${data.missed}. The Mac was probably off, asleep or logged out. If it wasn’t, check the automation in the Shortcuts app.`]);
+  return list.map(([title, text], n) => h('div', { class: 'problems', role: 'alert' }, h('h2', { class: 'problem' }, title), h('p', null, text),
+    title.startsWith('The daily') ? null : h('div', { class: 'buttons' }, button('fix' + n, 'Go to Settings', () => go('settings')))));
+}
+
+async function run(what) {
+  ui.error = '';
+  if (await act('run', { what })) poll();
+}
+
+function more(key, count, limit) {
+  return count > limit ? button('more-' + key, ui.open[key] ? 'Show fewer' : `Show all ${count}`, () => { ui.open[key] = !ui.open[key]; draw(); }, 'link') : null;
+}
+
+function home() {
+  const total = data.deleted.reduce((n, g) => n + g.count, 0), left = data.left, on = data.accounts.some((a) => a.on), nothing = !data.accounts.some((a) => a.set);
+  const some = (key, list, limit) => (ui.open[key] ? list : list.slice(0, limit));
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Home'), quiet(`Last sweep: ${data.swept || 'not yet'}. Last digest: ${data.sent || 'not yet'}.`)),
+      h('div', { class: 'buttons' }, button('sweep', data.running === 'sweep' ? 'Sweeping…' : 'Sweep now', () => run('sweep'), 'main', { disabled: Boolean(busy || data.running || !on) }),
+        button('digest', data.running === 'digest' ? 'Sending…' : 'Send digest now', () => run('digest'), null, { disabled: Boolean(busy || data.running || nothing) }))),
+    errorLine(), ...trouble(),
+    nothing ? h('section', { class: 'card' }, h('h2', null, 'Start here'), h('p', null, 'Add your Gmail or iCloud account in Settings. Nothing is cleaned until you do.'), h('div', { class: 'buttons' }, button('begin', 'Go to Settings', () => go('settings'), 'main'))) : null,
+    h('section', { class: 'stack' }, h('h2', null, `Deleted since the last digest: ${total}`),
+      total ? data.deleted.map((g) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, g.why), h('span', { class: 'quiet' }, ` · ${g.count}`),
+        some(g.why, g.mail, 5).map((m) => h('div', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from} · ${m.account}, ${m.forever ? 'deleted permanently' : 'in Trash'}`))), more(g.why, g.mail.length, 5))))
+        : quiet('Nothing.')),
+    h('section', { class: 'stack' }, h('div', { class: 'top' }, h('h2', null, left.read ? `Still in Spam and Junk: ${left.folders.reduce((n, f) => n + f.total, 0)}` : 'Still in Spam and Junk'),
+      nothing ? null : button('read', left.reading ? 'Reading…' : 'Check again', async () => { if (await act('read')) poll(); }, 'link', { disabled: Boolean(busy || left.reading) })),
+    left.read ? quiet('If one is real, move it to your Inbox in your mail app.') : quiet(nothing ? 'No account is set up yet.' : 'Reading your Spam. This can take a minute.'),
+    left.folders.map((f) => [f.problem && !data.accounts.some((a) => a.problem && a.folder === f.folder) ? h('p', { class: 'problem' }, `${f.folder}: ${f.problem}`) : null,
+      some(f.folder, f.mail, 25).map((m) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, m.subject), h('div', { class: 'quiet' }, `${m.from} · ${f.label}`)),
+        button('make-' + m.id.join('-'), 'Make a rule', () => makeRule(m)))), more(f.folder, f.mail.length, 25)])),
+    data.problems.length ? h('section', { class: 'stack' }, h('h2', null, `Problems since the last digest: ${data.problems.length}`),
+      some('problems', data.problems, 5).map((p) => h('div', { class: 'line' }, h('div', { class: 'words' }, p.text, p.at ? h('div', { class: 'quiet' }, p.at) : null))), more('problems', data.problems.length, 5)) : null,
+  ];
+}
+
+// ---- Rules
+
+const blank = () => ({ field: 'from', match: 'contains', pattern: '' });
+const sentence = (r) => r.all.map(one).join(' and ') + (r.except.length ? ', except when ' + r.except.map(one).join(' or ') : '');
+const one = (c) => `${words(FIELDS, c.field)} ${words(KINDS, c.match)} “${c.pattern}”`;
+
+function edit(rule, index, from) {
+  ui.edit = { rule: structuredClone(rule), index, from, name: rule.name, revision: data.revision };
+  ui.tried = null; ui.error = ''; ui.remove = -1; ui.screen = 'rules';
+  draw(); scrollTo(0, 0); document.getElementById('name')?.focus();
+}
+function makeRule(m) {
+  const domain = m.address.includes('@') ? m.address.slice(m.address.lastIndexOf('@')) : '';
+  edit({ name: domain ? `From ${domain.slice(1)}` : 'New rule', on: true, listed: false, all: [domain ? { field: 'from', match: 'contains', pattern: domain } : { field: 'subject', match: 'contains', pattern: m.subject }], except: [] }, null, `“${m.subject}” from ${m.from}`);
+}
+const asked = () => ({ rule: ui.edit.rule, index: ui.edit.index, revision: ui.edit.revision });
+// After the rules changed elsewhere, find this one again, so that Save works the second time.
+function refind() {
+  if (!ui.edit || !data || ui.edit.revision === data.revision) return;
+  const n = ui.edit.index === null ? -1 : data.rules.findIndex((r) => r.name === ui.edit.name);
+  ui.edit.index = n < 0 ? null : n; ui.edit.revision = data.revision;
+}
+
+function conditions(key, label) {
+  const list = ui.edit.rule[key];
+  return list.map((c, n) => h('div', { class: 'condition' }, pick(`${key}-field-${n}`, `${label} ${n + 1}: where to look`, FIELDS, c, 'field'), pick(`${key}-match-${n}`, `${label} ${n + 1}: how to match`, KINDS, c, 'match'),
+    h('input', { id: `${key}-text-${n}`, 'aria-label': `${label} ${n + 1}: what to look for`, value: c.pattern, autocomplete: 'off', spellcheck: 'false', oninput: (e) => { c.pattern = e.target.value; untried(); } }),
+    button(`${key}-remove-${n}`, 'Remove', () => { list.splice(n, 1); ui.tried = null; draw(); }, 'link', { 'aria-label': `Remove ${label.toLowerCase()} ${n + 1}` })));
+}
+function untried() { if (ui.tried) { ui.tried = null; document.getElementById('tried')?.remove(); } }
+
+function editor() {
+  const r = ui.edit.rule, t = ui.tried;
+  return h('section', { class: 'card', 'aria-label': 'Rule' }, h('h2', null, ui.edit.index === null ? 'New rule' : 'Change rule'), ui.edit.from ? quiet(`Started from: ${ui.edit.from}`) : null,
+    h('label', { class: 'field' }, 'Name', h('input', { id: 'name', value: r.name, autocomplete: 'off', maxlength: 100, oninput: (e) => { r.name = e.target.value; } })),
+    h('div', { class: 'stack' }, h('strong', null, 'Move mail to Trash when all of these are true'), conditions('all', 'Condition'), h('div', null, button('add-all', 'Add a condition', () => { r.all.push(blank()); ui.tried = null; draw(); }, 'link'))),
+    h('div', { class: 'stack' }, h('strong', null, 'Except when any of these is true'), r.except.length ? conditions('except', 'Exception') : quiet('No exceptions.'), h('div', null, button('add-except', 'Add an exception', () => { r.except.push(blank()); ui.tried = null; draw(); }, 'link'))),
+    h('div', { class: 'line last' }, onOff('listed', r.listed, 'List each message in the digest', () => { r.listed = !r.listed; draw(); }), h('div', { class: 'words' }, h('strong', null, 'List each message in the digest'), h('div', { class: 'quiet' }, r.listed ? 'On: the digest shows the sender and subject of everything this rule catches.' : 'Off: the digest shows only how many it caught.'))),
+    errorLine(),
+    t ? h('div', { class: 'white', role: 'status', id: 'tried' }, h('strong', null, t.caught.length ? `This rule would catch ${t.caught.length} of the ${plural(t.total, 'message')} now in Spam and Junk` : t.total ? `This rule catches none of the ${plural(t.total, 'message')} now in Spam and Junk` : 'There’s nothing in Spam and Junk to try it on'),
+      t.caught.length ? h('ul', null, t.caught.slice(0, 50).map((m) => h('li', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from}`)))) : null, t.caught.length > 50 ? quiet('The first 50 are shown.') : null,
+      t.unread.length ? h('p', { class: 'problem' }, `${t.unread.join(' and ')} couldn’t be read, so it wasn’t tried there.`) : null, quiet('Nothing has been deleted.')) : null,
+    h('div', { class: 'buttons' }, button('save', busy === 'rule/save' ? 'Saving…' : 'Save rule', async () => { const a = asked(); if (await act('rule/save', a)) { ui.edit = null; ui.tried = null; } else refind(); draw(); }, 'main'),
+      button('try', busy === 'rule/try' ? 'Trying…' : 'Try it', async () => { ui.tried = null; const a = await act('rule/try', asked()); if (a) { ui.tried = a.tried; draw(); document.getElementById('tried')?.scrollIntoView({ block: 'nearest' }); } }),
+      button('cancel', 'Cancel', () => { ui.edit = null; ui.tried = null; ui.error = ''; draw(); })));
+}
+
+function rules() {
+  const change = (name, index, rest) => act(name, { index, revision: data.revision, ...rest });
+  const last = data.rules.length - 1;
+  return [
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Rules'), quiet('Used in this order, on Gmail Spam and iCloud Junk. The first rule that matches moves the message to Trash.')),
+      ui.edit ? null : button('add', 'Add a rule', () => edit({ name: '', on: true, listed: false, all: [blank()], except: [] }, null, ''), 'main')),
+    ui.edit ? editor() : errorLine(),
+    h('section', null, h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, 'Sender’s domain doesn’t exist'), h('div', { class: 'quiet' }, `Built in, always checked before your rules. ${data.forever ? 'Deletes permanently' : 'Moves to Trash'}; change that in Settings.`))),
+      ui.edit ? quiet('Save or cancel the rule above to see and change the others.') : data.rules.map((r, n) => h('div', { class: 'line' },
+        r.broken ? null : onOff('on-' + n, r.on, `${r.name}: on`, () => change('rule/switch', n, { on: !r.on })),
+        h('div', { class: 'words' }, h('strong', null, r.name), r.broken ? null : h('div', null, sentence(r)), r.problem ? h('div', { class: 'problem' }, r.problem) : null,
+          r.broken ? null : h('div', { class: 'quiet' }, `Digest: ${r.listed ? 'lists each message' : 'count only'} · Last caught something: ${r.hit || 'never'}`)),
+        ui.remove === n ? h('div', { class: 'buttons' }, button('really-' + n, 'Delete this rule', async () => { ui.remove = -1; await change('rule/delete', n); }, 'danger'), button('keep-' + n, 'Keep it', () => { ui.remove = -1; draw(); }))
+          : h('div', { class: 'buttons' }, button('up-' + n, '↑', () => change('rule/move', n, { to: n - 1 }), null, { 'aria-label': `Move ${r.name} up`, disabled: Boolean(busy) || n === 0 }), button('down-' + n, '↓', () => change('rule/move', n, { to: n + 1 }), null, { 'aria-label': `Move ${r.name} down`, disabled: Boolean(busy) || n === last }),
+            r.broken ? null : button('edit-' + n, 'Edit', () => edit(r, n, ''), null, { 'aria-label': `Edit ${r.name}` }), button('delete-' + n, 'Delete', () => { ui.remove = n; draw(); document.getElementById('keep-' + n)?.focus(); }, null, { 'aria-label': `Delete ${r.name}` }))))),
+  ];
+}
+
+// ---- Settings
+
+function account(a) {
+  const form = ui.accounts[a.kind] ||= { address: a.address, password: '' }, [page, how] = PASSWORD[a.kind], saving = busy === 'save-' + a.kind;
+  const box = (key, label, more) => h('label', { class: 'field' }, label, h('input', { id: `${a.kind}-${key}`, value: form[key], autocomplete: 'off', spellcheck: 'false', oninput: (e) => { form[key] = e.target.value; }, ...more }));
+  const save = async () => { ui.errorAt = a.kind; if (await act('account/save', { kind: a.kind, ...form }, 'save-' + a.kind)) { delete ui.accounts[a.kind]; draw(); poll(); } };
+  return h('section', { class: 'card', 'aria-label': a.folder }, h('div', { class: 'top' }, h('h2', null, a.folder), a.set ? h('div', { class: 'state' }, h('span', null, a.on ? 'On' : 'Off'), onOff('on-' + a.kind, a.on, `Clean ${a.folder}`, () => { ui.errorAt = a.kind; act('account/switch', { kind: a.kind, on: !a.on }).then(poll); })) : null),
+    h('div', { class: 'fields' }, box('address', `${a.label} address`, { type: 'email' }), box('password', 'App password', { type: 'password', placeholder: a.set ? 'Saved. Paste a new one to change it' : 'Paste it here' }), button('save-' + a.kind, saving ? 'Signing in…' : 'Save and test sign-in', save)),
+    ui.errorAt === a.kind ? errorLine() : null, a.problem ? h('p', { class: 'problem' }, a.problem) : null,
+    a.old ? quiet('The app password is still read from credentials.json. Choose Save and test sign-in to move it to the Keychain.') : a.set ? (a.on ? null : quiet(`Off: ${a.folder} is left alone.`)) : quiet('Not set up.'),
+    h('p', null, h('a', { href: page, target: '_blank', rel: 'noopener noreferrer' }, `Make an app password for ${a.label}`), h('span', { class: 'quiet' }, ` ${how}`)));
+}
+
+function settings() {
+  if (ui.recipient === null) ui.recipient = data.recipient;
+  return [
+    h('h1', null, 'Settings'), data.wrong.map((w) => h('p', { class: 'problem' }, w)), data.accounts.map(account),
+    data.oldFile ? h('section', { class: 'card' }, h('h2', null, 'Old password file'), h('p', null, 'Gmail’s app password is in the Keychain now, so credentials.json isn’t needed. It holds the password as plain text.'), ui.errorAt === 'old' ? errorLine() : null,
+      h('div', { class: 'buttons' }, ui.oldFile ? [button('old-yes', 'Delete it for good', () => { ui.errorAt = 'old'; ui.oldFile = false; act('old-file'); }, 'danger'), button('old-no', 'Keep it', () => { ui.oldFile = false; draw(); })] : button('old', 'Delete credentials.json', () => { ui.oldFile = true; draw(); }))) : null,
+    h('section', { class: 'card' }, h('h2', null, 'Deleting'), h('div', { class: 'line last' }, onOff('forever', data.forever, 'Delete permanently when the sender’s domain doesn’t exist', () => { ui.errorAt = 'forever'; act('forever', { on: !data.forever }); }),
+      h('div', { class: 'words' }, h('strong', null, 'Delete permanently when the sender’s domain doesn’t exist'), h('div', { class: 'quiet' }, `${data.forever ? 'On: this mail can’t be recovered.' : 'Off: this mail goes to Trash.'} Mail your rules catch always goes to Trash.`))), ui.errorAt === 'forever' ? errorLine() : null),
+    h('section', { class: 'card' }, h('h2', null, 'Digest'), h('div', { class: 'fields' }, h('label', { class: 'field' }, 'Send it to', h('input', { id: 'recipient', type: 'email', value: ui.recipient, autocomplete: 'off', oninput: (e) => { ui.recipient = e.target.value; } })),
+      button('save-recipient', 'Save', async () => { ui.errorAt = 'digest'; if (await act('recipient', { address: ui.recipient })) { ui.recipient = null; draw(); } })), ui.errorAt === 'digest' ? errorLine() : null,
+    quiet('It shows a count for each rule. To list a rule’s messages too, edit the rule. Home lists them all until the digest is sent.')),
+    h('section', { class: 'card' }, h('h2', null, 'Daily run'), h('p', null, 'The time is set in the Shortcuts app: open Automation and choose the Spam Sieve one. It sweeps, then sends the digest.'), quiet(`Last daily run: ${data.daily || 'not yet'}.`)),
+    quiet(`My Spam Sieve ${data.version}`),
+  ];
+}
+
+// ---- drawing
+
+function go(screen) {
+  Object.assign(ui, { screen, edit: null, tried: null, error: '', errorAt: '', remove: -1, oldFile: false, accounts: {}, recipient: null });
+  draw(); scrollTo(0, 0); document.getElementById('main').focus({ preventScroll: true });
+}
+
+function draw() {
+  if (!data) return;
+  const had = document.activeElement, id = had && had.id, main = document.getElementById('main');
+  let spot = null;
+  try { spot = had && had.tagName === 'INPUT' ? [had.selectionStart, had.selectionEnd] : null; } catch { /* not every box has one */ }
+  document.getElementById('side').replaceChildren(...SCREENS.map(([s, t]) => h('button', { type: 'button', id: 'go-' + s, 'aria-current': ui.screen === s ? 'page' : null, onclick: () => go(s) }, t)));
+  main.replaceChildren(...{ home, rules, settings }[ui.screen]().flat(3).filter(Boolean));
+  main.setAttribute('aria-busy', String(Boolean(busy)));
+  const again = id && document.getElementById(id);
+  if (again && again !== document.activeElement) {
+    again.focus({ preventScroll: true });
+    if (spot && spot[0] !== null) try { again.setSelectionRange(...spot); } catch { /* as above */ }
+  }
+}
+
+// ---- starting
+
+(async () => {
+  const key = location.hash.slice(1);
+  if (key) {
+    history.replaceState(null, '', '/');
+    const reply = await call('open', { key });
+    if (!reply || !reply.session) return;
+    session = reply.session;
+    try { sessionStorage.setItem('session', session); } catch { /* it lasts until the page is reloaded */ }
+  } else {
+    try { session = sessionStorage.getItem('session'); } catch { session = null; }
+  }
+  if (!session) { closed('This page needs opening again'); return; }
+  await poll();
+  if (!data && !document.querySelector('#main h1')) document.getElementById('main').replaceChildren(h('p', { class: 'problem', role: 'alert' }, 'Something unexpected went wrong. Close this page and open the control panel again.'));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && data) poll(); });
+})();

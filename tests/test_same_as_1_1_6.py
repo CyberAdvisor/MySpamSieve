@@ -17,10 +17,12 @@ import sweep
 OLD = ("common.py", "sweep.py", "domain_check.py", "VERSION")
 DRIVER = """
 import imaplib, sys
+sys.path.append(sys.argv[3])
+import only_this_mac
 import common, domain_check, sweep
 def connect():
     imap = imaplib.IMAP4("127.0.0.1", int(sys.argv[1]))
-    imap.login("me@gmail.com", sys.argv[2])
+    imap.login("me@gmail.example", sys.argv[2])
     return imap
 sweep.get_imap_connection = connect
 domain_check.system_nameservers = lambda: ["127.0.0.1"]
@@ -73,7 +75,7 @@ class SameAs116(pretend.Case):
         open(os.path.join(folder, "driver.py"), "w").write(DRIVER)
         server = self.server("gmail", spam)
         server.chatty = False
-        done = subprocess.run([sys.executable, "-B", "driver.py", str(server.server_address[1]), server.password], cwd=folder, capture_output=True, text=True)
+        done = subprocess.run([sys.executable, "-B", "driver.py", str(server.server_address[1]), server.password, os.path.join(pretend.SOURCE, "tests", "stand_ins")], cwd=folder, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         log = os.path.join(folder, "log.jsonl")
         return server, [json.loads(line) for line in open(log)] if os.path.exists(log) else []

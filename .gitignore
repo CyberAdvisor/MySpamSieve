@@ -3,9 +3,9 @@ credentials.json
 *.log
 log.jsonl
 config.json
-config.before-2.0.json
-config.last-good.json
+config.*.json
 state.json
+panel.json
 *.lock
 .new-*.tmp
 __pycache__/
