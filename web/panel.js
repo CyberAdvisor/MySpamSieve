@@ -240,7 +240,6 @@ function settings() {
       button('save-recipient', 'Save', async () => { ui.errorAt = 'digest'; if (await act('recipient', { address: ui.recipient })) { ui.recipient = null; draw(); } })), ui.errorAt === 'digest' ? errorLine() : null,
     quiet('It shows a count for each rule. To list a rule’s messages too, edit the rule. Home lists them until the digest is sent. Mail from domains that don’t exist is only ever counted.')),
     h('section', { class: 'card' }, h('h2', null, 'Daily run'), h('p', null, 'The time is set in the Shortcuts app: open Automation and choose the Spam Sieve one. It sweeps, then sends the digest.'), quiet(`Last daily run: ${data.daily || 'not yet'}.`)),
-    quiet(`My Spam Sieve ${data.version}`),
   ];
 }
 

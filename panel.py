@@ -16,6 +16,7 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 2.0.0
 
 Change log:
+  - v2.0.3 (2026-12-17): The version is on every screen, linked to the README.
   - v2.0.2 (2026-12-17): If config.json has gone, offers the last version that worked
     instead of starting with no rules.
   - v2.0.0 (2026-12-17): New file.
@@ -274,7 +275,7 @@ def state() -> dict:
     with work.lock:
         running, finished = work.running, work.finished
     return {
-        "version": common.PROJECT_VERSION, "accounts": shown, "wrong": wrong,
+        "accounts": shown, "wrong": wrong,
         "rules": [rule_view(r, n, config) for n, r in enumerate(config.get("rules", []), 1)], "revision": revision(config),
         "recipient": recipient if isinstance(recipient, str) and recipient != "you@example.com" else "",
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
@@ -607,7 +608,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(404, {"problem": "There's nothing here."})
         name, kind = FILES[self.path]
         with open(os.path.join(WEB, name), "rb") as f:
-            self._send(200, f.read(), kind)
+            body = f.read()
+        if name == "index.html":
+            body = body.replace(b"{VERSION}", common.PROJECT_VERSION.encode())
+        self._send(200, body, kind)
 
     def do_POST(self):
         if not self._allowed() or self.headers.get_content_type() != "application/json":

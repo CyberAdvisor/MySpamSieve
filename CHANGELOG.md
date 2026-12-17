@@ -4,6 +4,11 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.3] — 2026-12-17
+
+### Changed
+- The control panel shows its version on every screen, under the name. It links to the README.
+
 ## [2.0.2] — 2026-12-17
 
 ### Removed

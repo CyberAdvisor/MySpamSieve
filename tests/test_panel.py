@@ -113,6 +113,12 @@ class Panel(pretend.Case):
             self.assertNotIn("unsafe", headers["Content-Security-Policy"])
         self.assertEqual(stat.S_IMODE(os.stat(panel.ABOUT_PATH).st_mode), 0o600)
 
+    def test_version_on_the_page(self):
+        self.open()
+        page = self.raw("GET", "/")[1].decode()
+        self.assertIn(f'href="https://github.com/CyberAdvisor/MySpamSieve#readme" target="_blank" rel="noopener noreferrer" title="Open the README">v{common.PROJECT_VERSION}</a>', page)
+        self.assertNotIn("{VERSION}", page)
+
     def test_opening_again_replaces_it(self):
         self.open()
         old, session = self.port, self.session
