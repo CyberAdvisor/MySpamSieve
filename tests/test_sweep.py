@@ -108,7 +108,7 @@ class Sweep(pretend.Case):
         open(common.CONFIG_PATH, "w").write('{"rules": [}')
         self.assertFalse(common.attempt("Sweep", sweep.run))
         self.assertEqual([len(s.log) for s in servers], before)
-        self.assertIn("config.last-good.json", self.problems())
+        self.assertIn("put back the last version that worked", self.problems())
 
     def test_settings_changed_during_a_sweep_are_kept(self):
         self.both([message(subject="A prize")])

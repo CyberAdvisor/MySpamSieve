@@ -4,6 +4,14 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.2] — 2026-12-17
+
+### Removed
+- `config.json.example` and `requirements.txt`. The control panel makes `config.json`, and there's nothing to install.
+
+### Fixed
+- If `config.json` has gone missing, the control panel offers to put back the last version that worked, instead of starting again with no rules.
+
 ## [2.0.1] — 2026-12-17
 
 ### Removed

@@ -16,6 +16,8 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 2.0.0
 
 Change log:
+  - v2.0.2 (2026-12-17): If config.json has gone, offers the last version that worked
+    instead of starting with no rules.
   - v2.0.0 (2026-12-17): New file.
 """
 import contextlib
@@ -496,7 +498,7 @@ def restore_config(_asked: dict) -> str:
     else:
         raise Refused("Your settings can be read again, so nothing was changed. Reload the page.")
     if not os.path.exists(common.CONFIG_LAST_GOOD_PATH):
-        raise Refused("There's no earlier version to put back. Compare config.json with config.json.example.")
+        raise Refused("There's no earlier version to put back. The Rules section of README.md shows how config.json is written.")
     if os.path.exists(common.CONFIG_PATH):
         shutil.copy2(common.CONFIG_PATH, BROKEN_PATH)
     shutil.copy2(common.CONFIG_LAST_GOOD_PATH, common.CONFIG_PATH)
@@ -690,7 +692,8 @@ def start() -> str:
     """Start it in the background. Returns the address to open, which works
     once. A panel already open is replaced, so there's only ever one."""
     stop()
-    if not os.path.exists(common.CONFIG_PATH):  # a new installation
+    # A new installation. If there's an earlier version, the page offers that instead.
+    if not os.path.exists(common.CONFIG_PATH) and not os.path.exists(common.CONFIG_LAST_GOOD_PATH):
         common._write_json(NEW_CONFIG, common.CONFIG_PATH)
     once, owner = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     going = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "serve"], cwd=common.BASE_DIR, stdin=subprocess.PIPE,

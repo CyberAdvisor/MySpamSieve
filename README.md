@@ -19,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.1
+- **Version:** 2.0.2
 
 ---
 
@@ -107,7 +107,7 @@ Rules are saved in `config.json`, which you can also edit by hand:
 - A rule with a single condition can still be written the 1.x way, with `field` and `pattern` on the rule itself.
 - `last_hit` and `total_hits` are kept by the sweep; don't edit them.
 - Accounts are kept there too. Add them in the control panel, which also saves their app passwords.
-- If `config.json` ever can't be read, no mail is deleted, and the control panel offers to put back the last version that worked.
+- If `config.json` ever goes missing or can't be read, no mail is deleted, and the control panel offers to put back the last version that worked.
 
 ### Rule examples
 
@@ -335,7 +335,7 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 | `domain_check.py` | The DNS check behind the Spam Domain check |
 | `common.py` | Shared code: settings, message parsing, logs |
 | `tests/` | The tests |
-| `config.json` | Your rules and settings (made by the control panel, or from `config.json.example`) |
+| `config.json` | Your rules and settings (made by the control panel; never share or commit it) |
 | `log.jsonl`, `state.json` | Deletions since the last digest, and when things last ran (managed automatically) |
 | `errors.log`, `run.log` | Problems in plain words, and what the latest runs printed (managed automatically) |
 

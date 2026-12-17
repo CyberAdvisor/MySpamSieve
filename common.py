@@ -5,6 +5,8 @@ running a script so that whatever stops it is reported.
 Version: 2.0.0
 
 Change log:
+  - v2.0.2 (2026-12-17): Messages no longer point to config.json.example, which has
+    been removed.
   - v2.0.0 (2026-12-17): Rules moved to rules.py, sign-in to accounts.py, and everything
     that talks to a mail server to mailbox.py. Added locks, so that two runs
     can't clash and a run can't undo a settings change made while it's going;
@@ -145,9 +147,8 @@ def local_date() -> str:
 
 def _last_good() -> str:
     if not os.path.exists(CONFIG_LAST_GOOD_PATH):
-        return " Compare it with config.json.example."
-    return (" Or put back the last version that worked: in the project folder, rename "
-            "config.last-good.json to config.json.")
+        return " The Rules section of README.md shows how a rule is written."
+    return " Or open the control panel, which can put back the last version that worked."
 
 
 def load_config(path: str = CONFIG_PATH) -> dict:
@@ -160,8 +161,8 @@ def load_config(path: str = CONFIG_PATH) -> dict:
     """
     if not os.path.exists(path):
         raise UserFacingError(
-            f"config.json is missing from {BASE_DIR}. Create it from the example "
-            "(cp config.json.example config.json), or open the control panel, which makes one -- see INSTALL.md."
+            f"config.json is missing from {BASE_DIR}. Open the control panel, which puts back the last "
+            "version that worked, or makes a new one if there isn't one."
         )
     with open(path, "r", encoding="utf-8") as f:
         try:
@@ -174,12 +175,12 @@ def load_config(path: str = CONFIG_PATH) -> dict:
     if not isinstance(config, dict):
         raise UserFacingError(
             "config.json must be one { ... } object holding your settings and a "
-            '"rules" list, as in config.json.example -- see the Rules section of README.md.'
+            '"rules" list, as the Rules section of README.md shows.' + _last_good()
         )
     if not isinstance(config.get("rules", []), list):
         raise UserFacingError(
             'In config.json, "rules" must be a list in square brackets [ ... ], '
-            "as in config.json.example -- see the Rules section of README.md."
+            "as the Rules section of README.md shows." + _last_good()
         )
     return config
 

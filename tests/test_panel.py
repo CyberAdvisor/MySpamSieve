@@ -323,6 +323,18 @@ class Panel(pretend.Case):
         self.assertEqual(self.ask("old-file")[0], 200)
         self.assertFalse(os.path.exists(common.CREDENTIALS_PATH))
 
+    def test_settings_that_have_gone(self):
+        self.open()
+        self.ran("sweep")
+        os.remove(common.CONFIG_PATH)
+        address = panel.start()  # opened again
+        self.port, key = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/#(.+)", address).groups()
+        self.session = self.ask("open", {"key": key})[1]["session"]
+        code, answer = self.ask("state")
+        self.assertEqual((code, answer["unreadable"], answer["spare"]), (409, True, True))
+        self.assertEqual(self.ask("restore")[0], 200)
+        self.assertEqual([r["name"] for r in self.saved_config()["rules"]], ["Prize"])
+
     def test_settings_that_cant_be_read(self):
         self.open()
         self.ran("sweep")
