@@ -19,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.0
+- **Version:** 2.0.1
 
 ---
 
@@ -336,7 +336,6 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 | `common.py` | Shared code: settings, message parsing, logs |
 | `tests/` | The tests |
 | `config.json` | Your rules and settings (made by the control panel, or from `config.json.example`) |
-| `credentials.json` | Gmail's app password in 1.x. Not needed once it's in the Keychain; never share or commit it |
 | `log.jsonl`, `state.json` | Deletions since the last digest, and when things last ran (managed automatically) |
 | `errors.log`, `run.log` | Problems in plain words, and what the latest runs printed (managed automatically) |
 

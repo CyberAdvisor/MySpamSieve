@@ -4,6 +4,13 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.1] — 2026-12-17
+
+### Removed
+- `credentials.json.example`. New setups don't use that file: app passwords are saved in the Mac's Keychain, from the control panel. If you're updating from 1.x, your own `credentials.json` still works until you've moved its password to the Keychain.
+
+No change to the programs, and nothing to do when updating from 2.0.0.
+
 ## [2.0.0] — 2026-12-17
 
 iCloud as well as Gmail, a control panel, and rules that never delete permanently. **Existing setups:** see "Upgrading from 1.x" in the README. Your rules, settings and Shortcuts keep working.
