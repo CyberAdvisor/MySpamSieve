@@ -135,7 +135,7 @@ function home() {
     errorLine(), ...trouble(),
     nothing ? h('section', { class: 'card' }, h('h2', null, 'Start here'), h('p', null, 'Add your Gmail or iCloud account in Settings. Nothing is cleaned until you do.'), h('div', { class: 'buttons' }, button('begin', 'Go to Settings', () => go('settings'), 'main'))) : null,
     h('section', { class: 'stack' }, h('h2', null, `Deleted since the last digest: ${total}`),
-      total ? data.deleted.map((g) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, g.why), h('span', { class: 'quiet' }, ` · ${g.count}`),
+      total ? data.deleted.map((g) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, g.why), h('span', { class: 'quiet' }, ` · ${g.note || g.count}`),
         some(g.why, g.mail, 5).map((m) => h('div', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from} · ${m.account}, ${m.forever ? 'deleted permanently' : 'in Trash'}`))), more(g.why, g.mail.length, 5))))
         : quiet('Nothing.')),
     h('section', { class: 'stack' }, h('div', { class: 'top' }, h('h2', null, left.read ? `Still in Spam and Junk: ${left.folders.reduce((n, f) => n + f.total, 0)}` : 'Still in Spam and Junk'),
@@ -143,7 +143,8 @@ function home() {
     left.read ? quiet('If one is real, move it to your Inbox in your mail app.') : quiet(nothing ? 'No account is set up yet.' : 'Reading your Spam. This can take a minute.'),
     left.folders.map((f) => [f.problem && !data.accounts.some((a) => a.problem && a.folder === f.folder) ? h('p', { class: 'problem' }, `${f.folder}: ${f.problem}`) : null,
       some(f.folder, f.mail, 25).map((m) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, m.subject), h('div', { class: 'quiet' }, `${m.from} · ${f.label}`)),
-        button('make-' + m.id.join('-'), 'Make a rule', () => makeRule(m)))), more(f.folder, f.mail.length, 25)])),
+        h('div', { class: 'buttons' }, button('trash-' + m.id, busy === 'trash-' + m.id ? 'Moving…' : 'Trash it', () => act('trash', { id: m.id }, 'trash-' + m.id), null, { 'aria-label': `Trash “${m.subject}”`, disabled: Boolean(busy || data.running) }),
+          button('make-' + m.id, 'Make a rule', () => makeRule(m), null, { 'aria-label': `Make a rule from “${m.subject}”` })))), more(f.folder, f.mail.length, 25)])),
     data.problems.length ? h('section', { class: 'stack' }, h('h2', null, `Problems since the last digest: ${data.problems.length}`),
       some('problems', data.problems, 5).map((p) => h('div', { class: 'line' }, h('div', { class: 'words' }, p.text, p.at ? h('div', { class: 'quiet' }, p.at) : null))), more('problems', data.problems.length, 5)) : null,
   ];
@@ -207,7 +208,7 @@ function rules() {
       ui.edit ? quiet('Save or cancel the rule above to see and change the others.') : data.rules.map((r, n) => h('div', { class: 'line' },
         r.broken ? null : onOff('on-' + n, r.on, `${r.name}: on`, () => change('rule/switch', n, { on: !r.on })),
         h('div', { class: 'words' }, h('strong', null, r.name), r.broken ? null : h('div', null, sentence(r)), r.problem ? h('div', { class: 'problem' }, r.problem) : null,
-          r.broken ? null : h('div', { class: 'quiet' }, `Digest: ${r.listed ? 'lists each message' : 'count only'} · Last caught something: ${r.hit || 'never'}`)),
+          r.broken ? null : h('div', { class: 'quiet' }, `Digest: ${r.listed ? 'lists each message' : 'count only'} · Total caught: ${r.total}, Last: ${r.hit ? r.hit.slice(2) : 'never'}`)),
         ui.remove === n ? h('div', { class: 'buttons' }, button('really-' + n, 'Delete this rule', async () => { ui.remove = -1; await change('rule/delete', n); }, 'danger'), button('keep-' + n, 'Keep it', () => { ui.remove = -1; draw(); }))
           : h('div', { class: 'buttons' }, button('up-' + n, '↑', () => change('rule/move', n, { to: n - 1 }), null, { 'aria-label': `Move ${r.name} up`, disabled: Boolean(busy) || n === 0 }), button('down-' + n, '↓', () => change('rule/move', n, { to: n + 1 }), null, { 'aria-label': `Move ${r.name} down`, disabled: Boolean(busy) || n === last }),
             r.broken ? null : button('edit-' + n, 'Edit', () => edit(r, n, ''), null, { 'aria-label': `Edit ${r.name}` }), button('delete-' + n, 'Delete', () => { ui.remove = n; draw(); document.getElementById('keep-' + n)?.focus(); }, null, { 'aria-label': `Delete ${r.name}` }))))),
@@ -237,7 +238,7 @@ function settings() {
       h('div', { class: 'words' }, h('strong', null, 'Delete permanently when the sender’s domain doesn’t exist'), h('div', { class: 'quiet' }, `${data.forever ? 'On: this mail can’t be recovered.' : 'Off: this mail goes to Trash.'} Mail your rules catch always goes to Trash.`))), ui.errorAt === 'forever' ? errorLine() : null),
     h('section', { class: 'card' }, h('h2', null, 'Digest'), h('div', { class: 'fields' }, h('label', { class: 'field' }, 'Send it to', h('input', { id: 'recipient', type: 'email', value: ui.recipient, autocomplete: 'off', oninput: (e) => { ui.recipient = e.target.value; } })),
       button('save-recipient', 'Save', async () => { ui.errorAt = 'digest'; if (await act('recipient', { address: ui.recipient })) { ui.recipient = null; draw(); } })), ui.errorAt === 'digest' ? errorLine() : null,
-    quiet('It shows a count for each rule. To list a rule’s messages too, edit the rule. Home lists them all until the digest is sent.')),
+    quiet('It shows a count for each rule. To list a rule’s messages too, edit the rule. Home lists them until the digest is sent. Mail from domains that don’t exist is only ever counted.')),
     h('section', { class: 'card' }, h('h2', null, 'Daily run'), h('p', null, 'The time is set in the Shortcuts app: open Automation and choose the Spam Sieve one. It sweeps, then sends the digest.'), quiet(`Last daily run: ${data.daily || 'not yet'}.`)),
     quiet(`My Spam Sieve ${data.version}`),
   ];

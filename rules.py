@@ -31,6 +31,8 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from common import one_line
+
 FIELDS = ("subject", "from", "to", "body")
 KINDS = ("regex", "contains", "is", "address")
 SLOW_SECONDS = 5  # how long one rule may take on one message
@@ -136,7 +138,11 @@ class _Slow(Exception):
 
 def matches(rule: Rule, fields: dict) -> bool:
     def hit(condition):
-        return condition[1].search(fields.get(condition[0]) or "")
+        field, pattern = condition
+        text = fields.get(field) or ""
+        # Long headers arrive split over lines, and spammers add odd spaces and
+        # hidden characters, so look at the header as it's shown as well.
+        return pattern.search(text) or (field != "body" and pattern.search(one_line(text)))
     return all(hit(c) for c in rule.conditions) and not any(hit(c) for c in rule.exceptions)
 
 

@@ -102,7 +102,7 @@ def password(account: Account) -> str:
     if saved is None and account.kind == "gmail":
         creds = load_credentials()
         if creds and creds["email"].strip().lower() == account.address.lower():
-            saved = creds["app_password"]
+            saved = "".join(creds["app_password"].split())  # Google shows it with spaces, which the Keychain refuses
     if saved is None:
         raise UserFacingError(f"There's no saved app password for {account.address}, so {account.folder} wasn't cleaned. "
                               f"Make one at {PASSWORD_PAGES[account.kind]}, then paste it in the control panel's Settings.")

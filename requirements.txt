@@ -1,3 +1,1 @@
-# No external dependencies. common.py, sweep.py, digest.py, domain_check.py,
-# and debug_spam.py use only Python's standard library (imaplib, smtplib,
-# email, json, re, socket).
+# No external dependencies: everything uses only Python's standard library.

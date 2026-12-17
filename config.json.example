@@ -1,6 +1,5 @@
 {
   "digest_recipient": "you@example.com",
-  "rule_deleted_summary_only": true,
   "spam_domain_perm_delete": false,
   "rules": [
     {
@@ -34,11 +33,28 @@
       "pattern": "click here immediately to verify"
     },
     {
-      "name": "SAMPLE_perm_delete_example",
+      "name": "SAMPLE_conditions_and_exception",
       "enabled": false,
-      "field": "body",
-      "perm_delete": true,
-      "pattern": "example phrase to match and permanently delete"
+      "list_in_digest": true,
+      "all": [
+        {
+          "field": "subject",
+          "match": "contains",
+          "pattern": "special offer"
+        },
+        {
+          "field": "from",
+          "match": "regex",
+          "pattern": "@.*\\.(xyz|top|click)"
+        }
+      ],
+      "except": [
+        {
+          "field": "from",
+          "match": "address",
+          "pattern": "friend@real.example"
+        }
+      ]
     }
   ]
 }

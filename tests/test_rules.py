@@ -1,6 +1,7 @@
 import unittest
 
 from tests.pretend import rule
+import common
 import rules
 
 
@@ -66,3 +67,18 @@ class Rules(unittest.TestCase):
         finally:
             rules.SLOW_SECONDS = before
         self.assertEqual((found.name, [r.name for r in dropped], [r.name for r in ready]), ("next", ["slow"], ["next"]))
+
+
+class HeadersAsShown(unittest.TestCase):
+    """A rule must catch a header however it was written, if it reads the same."""
+    def test_split_and_odd_spaces(self):
+        words = "Re: Special Offer for Garden Furniture"
+        old = {"name": "Offer", "field": "subject", "pattern": r"\b(Purchase|Offer)\b.*Garden Furniture"}
+        plain = {"name": "Plain", "all": [{"field": "subject", "match": "is", "pattern": words}]}
+        for subject in (words, words.replace("n F", "n\r\n F"), words.replace("r G", "r\r\n\tG"), words.replace("n F", "n  F"),
+                        "=?utf-8?Q?Re:_Special_Offer_for_Garden=C2=A0Furniture?=", "=?utf-8?Q?Re:_Special_Offer_for_Gar=E2=80=8Bden_Furniture?="):
+            fields = common.extract_fields(common.parse_message(f"From: a@b.example\r\nSubject: {subject}\r\n\r\nText".encode()))
+            for item in (old, plain):
+                self.assertTrue(rules.matches(rules.compile_rule(item), fields), (item["name"], subject))
+            kept = {"name": "Kept", "all": [{"field": "from", "match": "contains", "pattern": "@"}], "except": plain["all"]}
+            self.assertFalse(rules.matches(rules.compile_rule(kept), fields), subject)

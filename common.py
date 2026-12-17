@@ -161,7 +161,7 @@ def load_config(path: str = CONFIG_PATH) -> dict:
     if not os.path.exists(path):
         raise UserFacingError(
             f"config.json is missing from {BASE_DIR}. Create it from the example "
-            "(cp config.json.example config.json) -- see INSTALL.md, step 6."
+            "(cp config.json.example config.json), or open the control panel, which makes one -- see INSTALL.md."
         )
     with open(path, "r", encoding="utf-8") as f:
         try:
@@ -275,23 +275,19 @@ def note_state(**changes) -> None:
         logger.warning("Could not save when this ran: %s", e)
 
 
-def record_rule_hit(config: dict, rule_name: str, date_str: str) -> bool:
-    """Set 'last_hit' = date_str on the config.json rule named rule_name.
-
-    Returns True only if this actually changed the stored value -- if the
-    rule already has last_hit == date_str (e.g. hit more than once in the
-    same run, or hit again later the same day in a separate run),
-    returns False so sweep.py doesn't rewrite config.json for a no-op
-    change. Also returns False if rule_name has no corresponding
-    config.json entry -- e.g. the hardcoded "Spam Domain" check.
-    """
+def record_rule_hit(config: dict, rule_name: str, date_str: str, caught: int) -> None:
+    """Note on a rule when it last caught something, and add to its total.
+    The total counts from the first sweep with 2.0: 1.x kept only the date."""
     for rule in config.get("rules", []):
         if isinstance(rule, dict) and rule.get("name") == rule_name:
-            if rule.get("last_hit") == date_str:
-                return False
             rule["last_hit"] = date_str
-            return True
-    return False
+            rule["total_hits"] = total_hits(rule) + caught
+            return
+
+
+def total_hits(rule: dict) -> int:
+    total = rule.get("total_hits")
+    return total if isinstance(total, int) and not isinstance(total, bool) and total > 0 else 0
 
 
 def get_bool_setting(config: dict, key: str) -> bool:
@@ -450,11 +446,16 @@ def sender_domain(from_header: str) -> str:
     return address.split("@", 1)[1].strip().lower() if "@" in address else ""
 
 
+def one_line(text) -> str:
+    """Text as a person sees it: on one line, with single ordinary spaces and
+    no hidden characters."""
+    text = "".join("" if unicodedata.category(c) == "Cf" else " " if unicodedata.category(c)[0] == "C" else c for c in str(text or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def printable(text, limit: int = 200) -> str:
-    """Text from a stranger's email, made safe to store and show: one line,
-    no control characters, nothing hidden."""
-    text = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(text or ""))
-    text = re.sub(r"\s+", " ", text).strip()
+    """Text from a stranger's email, made safe to store and show."""
+    text = one_line(text)
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
 
 

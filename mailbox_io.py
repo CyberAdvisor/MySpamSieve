@@ -226,6 +226,11 @@ class Mailbox:
         """The whole message, or None if it has gone."""
         return _own_part(_ok(self.imap.uid("FETCH", str(uid), WHOLE), "read a message"), uid)
 
+    def mark(self, uid: int, raw: bytes) -> str:
+        """Says exactly which message this is: the account, the folder's
+        numbering, the number in it, and what the message holds."""
+        return f"{self.account.kind}-{self.validity}-{uid}-{hashlib.sha256(raw).hexdigest()[:32]}"
+
     # ---- the only functions that change mail. Each raises unless the server
     # ---- confirmed every step, and the caller must not count it as deleted.
 
@@ -237,7 +242,7 @@ class Mailbox:
             return
         if not self.trash:
             raise CannotDelete("iCloud isn't showing its Trash folder (Deleted Messages), so nothing was moved out of iCloud "
-                              "Junk by your rules. Delete any message in iCloud Mail, which makes the folder.")
+                              "Junk. Delete any message in iCloud Mail, which makes the folder.")
         self._check_can_remove()
         self._copy_to_trash(uid, raw)
         self._remove(uid)
@@ -277,7 +282,7 @@ class Mailbox:
         if self.read(uid) is None:
             raise Gone()
         raise CannotDelete("A copy put in iCloud's Trash couldn't be confirmed, so the message was left in iCloud Junk and "
-                           "nothing more was moved by your rules. The next run tries again. If this carries on, report it.")
+                           "nothing more was moved there. Try again later. If this carries on, report it.")
 
     def _remove(self, uid: int) -> None:
         """Remove this one message for good. A plain EXPUNGE would also remove

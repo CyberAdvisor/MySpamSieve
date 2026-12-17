@@ -30,6 +30,7 @@ class Sweep(pretend.Case):
         self.assertEqual([(r["account"], r["matched_rule"], r["deletion_type"]) for r in self.records()],
                          [(k, n, h) for k in ("gmail", "icloud") for n, h in (("Prize", "trash"), ("Spam Domain", "permanent"), ("Spam Domain", "permanent"))])
         self.assertEqual(self.saved_config()["rules"][0]["last_hit"], common.local_date())
+        self.assertEqual(self.saved_config()["rules"][0]["total_hits"], sum(r["matched_rule"] == self.saved_config()["rules"][0]["name"] for r in self.records()))
         self.assertEqual(self.problems(), "")
 
     def test_rules_never_delete_permanently(self):

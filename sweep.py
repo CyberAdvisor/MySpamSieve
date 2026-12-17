@@ -17,7 +17,8 @@ A message that can't be read, or a deletion the mail server doesn't confirm,
 is reported and left. If one account fails, the other is still cleaned.
 
 Every deletion is recorded in log.jsonl for the digest, only once confirmed.
-A rule that caught something gets today's date as its "last_hit".
+A rule that caught something gets today's date as its "last_hit", and the
+number it caught is added to its "total_hits".
 
 Version: 2.0.0
 
@@ -47,6 +48,7 @@ Change log:
 """
 import imaplib
 import traceback
+from collections import Counter
 from datetime import datetime, timezone
 
 import mailbox_io
@@ -97,10 +99,9 @@ def _too_slow(rule: Rule) -> None:
                    "pattern: avoid repeats inside repeats, such as (a+)+.", rule.name)
 
 
-def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: set) -> tuple[int, int, bool]:
+def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: Counter) -> tuple[int, int, bool]:
     """Clean one account's open Spam folder. Returns (messages there,
-    messages deleted, whether deleting worked throughout). Adds the names of the rules that caught something to
-    hits."""
+    messages deleted, whether deleting worked throughout). Adds what each rule caught to hits."""
     folder, deleted, blocked, fine = box.account.folder, 0, set(), True
     uids = box.uids()
     for uid in uids:
@@ -159,20 +160,20 @@ def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: set)
         })
         deleted += 1
         if status != "unregistered":
-            hits.add(name)
+            hits[name] += 1
     return len(uids), deleted, fine and not blocked
 
 
-def _save_hits(hits: set) -> None:
+def _save_hits(hits: Counter) -> None:
     """Saved even if the run stopped part-way."""
     if not hits:
         return
     try:
         with changing_config() as config:
-            for name in hits:
-                record_rule_hit(config, name, local_date())
+            for name, caught in hits.items():
+                record_rule_hit(config, name, local_date(), caught)
     except Exception as e:
-        logger.warning("Could not save last_hit dates to config.json: %s", e)
+        logger.warning("Could not save what each rule caught to config.json: %s", e)
 
 
 def sweep() -> bool:
@@ -191,7 +192,7 @@ def sweep() -> bool:
         logger.warning("No working rules are switched on, so only the nonexistent-domain check was used.")
     domain_forever = get_bool_setting(config, "spam_domain_perm_delete")
 
-    results, hits, fine = {}, set(), not wrong
+    results, hits, fine = {}, Counter(), not wrong
     try:
         for account in found:
             if not account.enabled:

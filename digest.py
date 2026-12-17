@@ -9,12 +9,12 @@ Every digest covers only what's new since the last one that was sent, however
 it was started. The records it covers are cleared only once the email has
 gone, so a failed send loses nothing.
 
-  - Problems: the lines in errors.log
-  - Moved to Trash: a count for each rule, with each message's sender and
-    subject if the rule's "list_in_digest" is on. Also a count for the
-    nonexistent-domain check, if that's set to use Trash
-  - Deleted permanently: a count, for the nonexistent-domain check
-  - Still in Spam and Junk: sender and subject
+  - Errors since last digest: the lines in errors.log
+  - Remaining: what's still in Spam and Junk, with sender and subject
+  - Rule Trashed: each message caught by a rule whose "list_in_digest" is on
+  - Rule Trashed, count only: how many each other rule caught
+  - Trashed by you: each message moved with Trash it, if any
+  - DNS Deleted or DNS Trashed: a count, for the nonexistent-domain check
 
 Version: 2.0.0
 
@@ -65,6 +65,7 @@ from common import (
     clear_run_log,
     describe_failure,
     extract_fields,
+    get_bool_setting,
     load_config,
     local_timestamp,
     logger,
@@ -85,7 +86,7 @@ SMTP_TIMEOUT = 60
 
 def list_remaining(account: Account) -> dict:
     """What's still in one account's Spam, newest last: {"account", "total",
-    "mail": [{"from", "subject", "to", "body"}]}, or {"account", "problem"}."""
+    "mail": [{"from", "subject", "to", "body", "uid", "mark"}]}, or {"account", "problem"}."""
     mail = []
     try:
         with mailbox_io.opened(account) as box:
@@ -98,16 +99,16 @@ def list_remaining(account: Account) -> dict:
                     fields = extract_fields(parse_message(raw))
                 except Exception:
                     fields = {"from": "(couldn't be read)", "subject": "(couldn't be read)", "to": "", "body": ""}
-                mail.append(fields)
+                mail.append({**fields, "uid": uid, "mark": box.mark(uid, raw)})
     except Exception as e:
         return {"account": account, "problem": describe_failure(e)}
     return {"account": account, "total": len(uids), "mail": mail}
 
 
-def _by_account(entries: list[dict]) -> str:
-    """(Gmail 10, iCloud 2). 1.x only cleaned Gmail, and didn't say so."""
-    counts = Counter(LABELS.get(e.get("account", "gmail"), "unknown") for e in entries)
-    return "(" + ", ".join(f"{label} {n}" for label, n in sorted(counts.items())) + ")"
+def _line(item: dict, kind: str) -> str:
+    """Gmail isn't named, as in 1.x, which only cleaned Gmail."""
+    return (f"From: {printable(item.get('from'))} | Subject: {printable(item.get('subject'))}"
+            + ("" if kind == "gmail" else f" | {LABELS.get(kind, 'unknown')}"))
 
 
 def by_domain(entry: dict) -> bool:
@@ -121,46 +122,52 @@ def rules_listed(config: dict) -> frozenset:
 
 
 def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list[str], missed: Optional[str] = None,
-                      listed: frozenset = frozenset()) -> str:
-    """Build the plain-text digest. `listed` holds the names of the rules whose
-    messages are shown one by one."""
-    lines = [f"My Spam Sieve v{PROJECT_VERSION} digest, {local_timestamp()}", "Covers everything since the last digest.", ""]
+                      listed: frozenset = frozenset(), domain_forever: bool = False) -> str:
+    """Build the plain-text digest, laid out as in 1.x. `listed` holds the
+    names of the rules whose messages are shown one by one."""
+    lines = [f"My Spam Sieve v{PROJECT_VERSION} -- Digest ({local_timestamp()})", ""]
 
     def section(title: str, content: list[str]) -> None:
         lines.extend([title, "-" * 50] + (content or ["(none)"]) + [""])
 
+    def capped(entries: list[dict], prefix) -> list[str]:
+        shown = [prefix(e) + _line(e, e.get("account", "gmail")) for e in entries[-MAX_LISTED:]]
+        return shown + ([f"(the newest {MAX_LISTED} are listed)"] if len(entries) > MAX_LISTED else [])
+
+    def counts(entries: list[dict]) -> list[str]:
+        return [f"{name}: {n}" for name, n in Counter(printable(e.get("matched_rule")) for e in entries).most_common()]
+
     if missed:
         problems = [missed] + problems
-    section(f"Problems: {len(problems)}", [f"  {p}" for p in problems])
+    section(f"Errors since last digest: {len(problems)}", [f"  {p}" for p in problems])
 
+    known = [left for left in remaining if "problem" not in left]
+    unknown = [left for left in remaining if "problem" in left]
+    total, shown = sum(left["total"] for left in known), sum(len(left["mail"]) for left in known)
+    title = f"Remaining: {total}" + (f" (showing newest {shown})" if total > shown else "")
+    title += "".join(f" ({left['account'].folder} not known)" for left in unknown)
+    section(title, [_line(m, left["account"].kind) for left in known for m in left["mail"]] + [left["problem"] for left in unknown])
+
+    domains, others = [e for e in deleted if by_domain(e)], [e for e in deleted if not by_domain(e)]
+    by_hand = [e for e in others if e.get("check") == "hand"]
+    trashed = [e for e in others if e.get("check") != "hand" and e.get("deletion_type") != "permanent"]
+    each = [e for e in trashed if printable(e.get("matched_rule")) in listed]
+    counted = [e for e in trashed if printable(e.get("matched_rule")) not in listed]
+    section(f"Rule Trashed: {len(each)}", capped(each, lambda e: f"rule={printable(e.get('matched_rule'))} | "))
+    section(f"Rule Trashed, count only: {len(counted)}", counts(counted))
+    if by_hand:
+        section(f"Trashed by you: {len(by_hand)}", capped(by_hand, lambda e: ""))
     # 1.x's rules could delete permanently, so the first digest after updating may have some.
-    for how, title in (("trash", "Moved to Trash"), ("permanent", "Deleted permanently")):
-        these = [e for e in deleted if (e.get("deletion_type") == "permanent") == (how == "permanent")]
-        content = []
-        domains = [e for e in these if by_domain(e)]
-        if domains:
-            content.append(f"  Sender's domain doesn't exist: {len(domains)} {_by_account(domains)}")
-        groups: dict = {}
-        for e in these:
-            if not by_domain(e):
-                groups.setdefault(printable(e.get("matched_rule")), []).append(e)
-        for name, group in sorted(groups.items(), key=lambda item: -len(item[1])):
-            content.append(f"  {name}: {len(group)} {_by_account(group)}")
-            if name in listed:
-                content.extend(f"      {printable(e.get('from'))} | {printable(e.get('subject'))}" for e in group[-MAX_LISTED:])
-                if len(group) > MAX_LISTED:
-                    content.append(f"      (the newest {MAX_LISTED} are listed)")
-        section(f"{title}: {len(these)}", content)
+    old = [e for e in others if e.get("check") != "hand" and e.get("deletion_type") == "permanent"]
+    if old:
+        section(f"Rule Deleted: {len(old)}", counts(old))
 
-    for left in remaining:
-        folder = left["account"].folder
-        if "problem" in left:
-            section(f"Still in {folder}: not known", [f"  {left['problem']}"])
-            continue
-        shown = len(left["mail"])
-        note = f" (the newest {shown} are listed)" if left["total"] > shown else ""
-        section(f"Still in {folder}: {left['total']}{note}",
-                [f"  {printable(m['from'])} | {printable(m['subject'])}" for m in left["mail"]])
+    gone = [e for e in domains if e.get("deletion_type") == "permanent"]
+    kept = [e for e in domains if e.get("deletion_type") != "permanent"]
+    for label, these, wanted in (("DNS Deleted", gone, domain_forever), ("DNS Trashed", kept, not domain_forever)):
+        if these or (wanted and not domains):  # with none, show the one that's switched on
+            section(f"{label}: {len(these)}", these and [f"{len(these)} spam email{'' if len(these) == 1 else 's'} from nonexistent "
+                                                         "sender domains (Spam Domain check)"])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -199,7 +206,7 @@ def send(found: list[Account], recipient: str, body: str) -> Account:
         else:
             message = EmailMessage()
             message["From"], message["To"] = account.address, recipient
-            message["Subject"] = f"My Spam Sieve digest, {datetime.now(MOUNTAIN_TZ).strftime('%Y-%m-%d')}"
+            message["Subject"] = f"My Spam Sieve Digest v{PROJECT_VERSION} - {datetime.now(MOUNTAIN_TZ).strftime('%Y-%m-%d')}"
             message.set_content(body)
             try:
                 smtp.send_message(message)
@@ -234,7 +241,8 @@ def digest(missed: Optional[str] = None) -> bool:
         raise UserFacingError("The digest couldn't be sent, because no mail account is set up. Add Gmail or iCloud in the "
                               "control panel's Settings.")
     remaining = [list_remaining(a) for a in found if a.enabled]
-    sender = send(found, recipient.strip(), build_digest_body(deleted, remaining, problems, missed, rules_listed(config)))
+    sender = send(found, recipient.strip(), build_digest_body(deleted, remaining, problems, missed, rules_listed(config),
+                                                                    get_bool_setting(config, "spam_domain_perm_delete")))
 
     clear_log(covered)
     clear_error_log(len(problems))

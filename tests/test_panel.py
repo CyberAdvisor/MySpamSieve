@@ -155,15 +155,16 @@ class Panel(pretend.Case):
         self.open(spam_domain_perm_delete=True)
         state = self.ran("sweep")
         self.assertEqual((state["finished"]["ok"], state["finished"]["text"]), (True, "Sweep finished: 4 messages deleted."))
-        self.assertEqual({g["why"]: (g["count"], g["mail"][0]["forever"]) for g in state["deleted"]},
-                         {"Your rule: Prize": (2, False), "The sender's domain doesn't exist": (2, True)})
+        self.assertEqual({g["why"]: (g["count"], g["note"], len(g["mail"])) for g in state["deleted"]},
+                         {"Your rule: Prize": (2, "", 2), "The sender's domain doesn't exist": (2, "2 deleted permanently", 0)})
+        self.assertNotIn("Nowhere", json.dumps(state["deleted"]))
         state = self.read()
         self.assertEqual([f["total"] for f in state["left"]["folders"]], [1, 1])
         self.assertEqual(state["left"]["folders"][0]["mail"][0]["subject"], HOSTILE)
         state = self.ran("digest")
         self.assertEqual(state["finished"]["text"], "Digest sent.")
         self.assertEqual(state["deleted"], [])
-        self.assertIn("Prize: 2 (Gmail 1, iCloud 1)", open(os.path.join(PLACE, "pretend-sent.txt")).read())
+        self.assertIn("Prize: 2\n", open(os.path.join(PLACE, "pretend-sent.txt")).read())
         self.assertIsNone(state["daily"])
 
     def test_trouble_is_shown_and_clears_once_fixed(self):
@@ -177,6 +178,53 @@ class Panel(pretend.Case):
         code, answer = self.ask("account/save", {"kind": "icloud", "address": "me@icloud.example", "password": PASSWORDS["me@icloud.example"]})
         self.assertEqual(code, 200, answer)
         self.assertIsNone(answer["state"]["accounts"][1]["problem"])
+
+    def test_trash_it(self):
+        self.open()
+        for n, (kind, server) in enumerate(self.servers.items()):
+            folder = self.read()["left"]["folders"][n]
+            one = folder["mail"][0]
+            self.assertEqual(one["subject"], HOSTILE)
+            code, answer = self.ask("trash", {"id": one["id"]})
+            self.assertEqual((code, answer.get("say")), (200, f"Moved \u201c{HOSTILE}\u201d to Trash."), answer)
+            self.assertEqual(answer["state"]["left"]["folders"][n]["total"], 2)
+            self.assertNotIn(HOSTILE, [m["subject"] for m in answer["state"]["left"]["folders"][n]["mail"]])
+            self.assertEqual((server.subjects(server.spam), server.subjects(server.trash)), (["prize 1", "Nowhere"], [HOSTILE]))
+            self.refused("trash", {"id": one["id"]}, "isn't on the list")
+        self.assertEqual([(g["why"], g["count"]) for g in self.state()["deleted"]], [("Trashed by you", 2)])
+        self.ran("digest")
+        self.assertIn(f"Trashed by you: 2\n{'-' * 50}\nFrom: Someone <a@shop.example> | Subject: {HOSTILE}\n", open(os.path.join(PLACE, "pretend-sent.txt")).read())
+
+    def test_trash_it_only_moves_the_message_on_the_page(self):
+        self.open()
+        ids = [f["mail"][0]["id"] for f in self.read()["left"]["folders"]]
+        for (kind, server), mark in zip(self.servers.items(), ids):
+            box = server.folders[server.spam]
+            raw, box[2].raw = box[2].raw, message(subject="Another message")  # the same number, another message
+            self.refused("trash", {"id": mark}, "any more, so nothing was moved")
+            self.assertEqual((len(box), server.folders[server.trash]), (3, []))
+            box[2].raw = raw
+            self.read()
+            gone = box.pop(2)
+            self.refused("trash", {"id": mark}, "any more, so nothing was moved")
+            box.append(gone)
+            self.read()
+        for mark in (None, "", "gmail-1-1-x", ["x"], {"a": 1}):
+            self.refused("trash", {"id": mark}, "isn't on the list")
+        with common.one_run_at_a_time():
+            self.refused("trash", {"id": ids[0]}, "is running")
+        self.assertEqual(self.state()["deleted"], [])
+
+    def test_trash_it_refused_by_the_server(self):
+        self.open()
+        ids = [f["mail"][0]["id"] for f in self.read()["left"]["folders"]]
+        for server, mark, step in zip(self.servers.values(), ids, ("STORE", "COPY")):
+            server.fault = (step, "no")
+            code, answer = self.ask("trash", {"id": mark})
+            self.assertEqual(code, 409, answer)
+            server.fault = None
+            self.assertEqual(len(server.folders[server.spam]), 3)
+        self.assertEqual(self.state()["deleted"], [])
 
     # ---- rules
 
@@ -198,6 +246,19 @@ class Panel(pretend.Case):
             self.refused("rule/delete", {"index": index, "revision": now()}, "isn't there")
         self.assertEqual(self.ask("rule/delete", {"index": 0, "revision": now()})[0], 200)
         self.assertEqual([r["name"] for r in self.saved_config()["rules"]], ["Prize"])
+
+    def test_what_a_rule_caught(self):
+        self.open()
+        revision = self.state()["revision"]
+        rule_now = lambda: {k: self.state()["rules"][0][k] for k in ("total", "hit")}
+        self.assertEqual(rule_now(), {"total": 0, "hit": None})
+        self.ran("sweep")
+        self.servers["gmail"].add(self.servers["gmail"].spam, message(subject="prize 9"))
+        self.ran("sweep")
+        self.assertEqual(rule_now(), {"total": 3, "hit": common.local_date()})
+        self.assertEqual(self.state()["revision"], revision)  # a page being edited can still save
+        self.assertEqual(self.ask("rule/save", {"rule": NEW, "index": 0, "revision": revision})[0], 200)
+        self.assertEqual(rule_now(), {"total": 3, "hit": common.local_date()})
 
     def test_bad_rules_are_refused(self):
         self.open()
@@ -250,7 +311,7 @@ class Panel(pretend.Case):
 
     def test_moving_from_1x(self):
         with open(common.CREDENTIALS_PATH, "w") as f:
-            json.dump({"email": "me@gmail.example", "app_password": PASSWORDS["me@gmail.example"]}, f)
+            json.dump({"email": "me@gmail.example", "app_password": "abcd abcd abcd abcd"}, f)
         with open(common.CONFIG_PATH, "w") as f:
             json.dump({"digest_recipient": "me@gmail.example", "rules": [PRIZE, "junk"]}, f)
         self.open(write=False, passwords={})

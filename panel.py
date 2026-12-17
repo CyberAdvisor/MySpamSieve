@@ -10,7 +10,8 @@ swaps it for a longer one, held by that browser tab alone and sent with each
 request. There are no cookies, so another website has nothing to borrow. It
 stops by itself a few minutes after the page is closed.
 
-Nothing here changes mail. Sweep now runs sweep.py, as the daily run does.
+Sweep now runs sweep.py, as the daily run does. The only mail this program
+changes by itself is one message at a time, moved to Trash by Trash it.
 
 Version: 2.0.0
 
@@ -41,7 +42,7 @@ import digest
 import keychain
 import mailbox_io
 from accounts import KINDS, LABELS, Account
-from common import UserFacingError, changing_config, describe_failure, load_config, load_state, printable
+from common import Busy, UserFacingError, changing_config, describe_failure, load_config, load_state, printable
 from rules import Mistake, compile_rule, listed_in_digest, matches
 
 IDLE = 300            # seconds without a sign of the page before it stops; a hidden tab checks in once a minute
@@ -58,6 +59,10 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
     "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin", "Cache-Control": "no-store"}
 NEW_CONFIG = {"digest_recipient": "", "spam_domain_perm_delete": False, "rules": []}
+
+
+TRASHED_BY_YOU = "Trashed by you"
+CAUGHT = ("last_hit", "total_hits")  # what a sweep notes on a rule
 
 
 class Refused(UserFacingError):
@@ -98,6 +103,24 @@ class Work:
                     self.reading = False
                     return
                 self.again = False
+
+    def find(self, mark) -> tuple:
+        """The account and message with this mark on the page's list."""
+        with self.lock:
+            for one in self.left:
+                for m in one.get("mail", []):
+                    if m["mark"] == mark:
+                        return one["account"], m
+        raise Refused("That message isn't on the list any more, so nothing was moved. The list is up to date now.")
+
+    def gone(self, mark: str) -> None:
+        """Take a message off the list without reading all of Spam again."""
+        with self.lock:
+            self.left = [{**one, "total": one["total"] - 1, "mail": [m for m in one["mail"] if m["mark"] != mark]}
+                         if any(m["mark"] == mark for m in one.get("mail", [])) else one for one in self.left]
+            reading = self.reading
+        if reading:  # it may have read that message before it went
+            self.read_mail()
 
     def run(self, what: str) -> None:
         with self.lock:
@@ -166,14 +189,14 @@ def _conditions(items) -> list:
 
 def rule_view(item, number: int, config: dict) -> dict:
     """One rule as the page shows it. "broken" ones can only be deleted."""
-    broken = {"name": f"Rule {number}", "on": False, "all": [], "except": [], "hit": None, "listed": False, "broken": True,
+    broken = {"name": f"Rule {number}", "on": False, "all": [], "except": [], "hit": None, "total": 0, "listed": False, "broken": True,
               "problem": "This rule can't be read, so it isn't used. Delete it, and make it again if you need it."}
     if not isinstance(item, dict):
         return broken
     try:
         view = {"name": str(item.get("name") or broken["name"]), "on": item.get("enabled", True) is True,
                 "all": _conditions(item["all"] if "all" in item else [item]), "except": _conditions(item.get("except", [])),
-                "hit": item.get("last_hit") if isinstance(item.get("last_hit"), str) else None,
+                "hit": item.get("last_hit") if isinstance(item.get("last_hit"), str) else None, "total": common.total_hits(item),
                 "listed": listed_in_digest(item, config), "broken": False, "problem": None}
     except ValueError:
         return {**broken, "name": str(item.get("name") or broken["name"])}
@@ -189,7 +212,7 @@ def rule_view(item, number: int, config: dict) -> dict:
 def revision(config: dict) -> str:
     """Changes whenever the rules do, so a page showing older ones can't
     change the wrong rule. A sweep noting a rule's last catch doesn't count."""
-    rules = [{k: v for k, v in r.items() if k != "last_hit"} if isinstance(r, dict) else r for r in config.get("rules", [])]
+    rules = [{k: v for k, v in r.items() if k not in CAUGHT} if isinstance(r, dict) else r for r in config.get("rules", [])]
     return hashlib.sha256(json.dumps(rules).encode()).hexdigest()[:16]
 
 
@@ -200,24 +223,33 @@ def _problem(line: str) -> dict:
 
 
 def _deleted() -> list:
-    """What's been deleted since the last digest, grouped by why."""
+    """What's been deleted since the last digest, grouped by why. Mail from
+    domains that don't exist is only counted, as in the digest: it's mostly
+    obscene, so none of its words go to the page."""
     groups: dict = {}
+    counts = {"permanent": 0, "trash": 0}
     for e in common.read_log_entries()[0]:
-        domain = digest.by_domain(e)
-        why = "The sender's domain doesn't exist" if domain else f"Your rule: {printable(e.get('matched_rule'))}"
-        groups.setdefault(why, []).append({
+        forever = e.get("deletion_type") == "permanent"
+        if digest.by_domain(e):
+            counts["permanent" if forever else "trash"] += 1
+            continue
+        groups.setdefault(TRASHED_BY_YOU if e.get("check") == "hand" else f"Your rule: {printable(e.get('matched_rule'))}", []).append({
             "from": printable(e.get("from")), "subject": printable(e.get("subject")) or "(no subject)",
-            "account": LABELS.get(e.get("account", "gmail"), "?"), "forever": e.get("deletion_type") == "permanent"})
-    return [{"why": why, "count": len(mail), "mail": mail[::-1][:200]} for why, mail in groups.items()]
+            "account": LABELS.get(e.get("account", "gmail"), "?"), "forever": forever})
+    shown = [{"why": why, "count": len(mail), "note": "", "mail": mail[::-1][:200]} for why, mail in groups.items()]
+    if any(counts.values()):
+        note = ", ".join(f"{n} {words}" for n, words in ((counts["permanent"], "deleted permanently"), (counts["trash"], "in Trash")) if n)
+        shown.insert(0, {"why": "The sender's domain doesn't exist", "count": sum(counts.values()), "note": note, "mail": []})
+    return shown
 
 
 def _left() -> dict:
     with work.lock:
         left, reading, at = work.left, work.reading, work.read_at
     shown = []
-    for n, one in enumerate(left):
-        mail = [{"id": [n, m], "from": printable(x["from"]), "subject": printable(x["subject"]) or "(no subject)",
-                 "address": printable(common.email_address(x["from"]))} for m, x in enumerate(one.get("mail", []))]
+    for one in left:
+        mail = [{"id": x["mark"], "from": printable(x["from"]), "subject": printable(x["subject"]) or "(no subject)",
+                 "address": printable(common.email_address(x["from"]))} for x in one.get("mail", [])]
         shown.append({"folder": one["account"].folder, "label": one["account"].label, "total": one.get("total", 0), "mail": mail[::-1],
                       "problem": one.get("problem")})
     return {"reading": reading, "read": at is not None, "folders": shown}
@@ -313,8 +345,8 @@ def save_rule(asked: dict) -> str:
         if index is None:
             rules.append(made)
         else:
-            if isinstance(rules[index], dict) and rules[index].get("last_hit"):
-                made["last_hit"] = rules[index]["last_hit"]
+            if isinstance(rules[index], dict):
+                made.update({k: rules[index][k] for k in CAUGHT if k in rules[index]})
             rules[index] = made
     return f"Saved \u201c{made['name']}\u201d. It's used from the next sweep."
 
@@ -472,6 +504,29 @@ def restore_config(_asked: dict) -> str:
     return "Put back the last settings that worked. The broken file was kept as config.broken.json."
 
 
+def trash(asked: dict) -> str:
+    """Move one message from Spam to Trash, if it's still the one on the page."""
+    account, listed = work.find(asked.get("id"))
+    mark, uid = listed["mark"], listed["uid"]
+    try:
+        with common.one_run_at_a_time(), mailbox_io.opened(account, may_delete=True) as box:
+            raw = box.read(uid)
+            try:
+                if raw is None or box.mark(uid, raw) != mark:
+                    raise mailbox_io.Gone()
+                box.to_trash(uid, raw)
+            except mailbox_io.Gone:
+                work.read_mail()
+                raise Refused(f"That message isn't in {account.folder} any more, so nothing was moved. The list is being read again.")
+            common.append_log({"timestamp": datetime.now(timezone.utc).isoformat(), "account": account.kind, "uid": str(uid),
+                               "from": listed["from"], "subject": listed["subject"], "check": "hand", "matched_rule": TRASHED_BY_YOU,
+                               "deletion_type": "trash", "version": common.PROJECT_VERSION})
+    except Busy:
+        raise Refused("A sweep or digest is running, so nothing was moved. Wait for it to finish, then try again.")
+    work.gone(mark)
+    return f"Moved \u201c{printable(listed['subject'], 60) or '(no subject)'}\u201d to Trash."
+
+
 def run_now(asked: dict) -> str:
     if asked.get("what") not in ("sweep", "digest"):
         raise Refused("That can't be run. Reload the page.")
@@ -486,7 +541,7 @@ def read_again(_asked: dict) -> str:
 
 ACTIONS = {"rule/save": save_rule, "rule/delete": delete_rule, "rule/switch": switch_rule, "rule/move": move_rule, "account/save": save_account,
            "account/switch": switch_account, "recipient": save_recipient, "forever": switch_forever, "old-file": delete_old_file,
-           "restore": restore_config, "run": run_now, "read": read_again}
+           "restore": restore_config, "run": run_now, "trash": trash, "read": read_again}
 
 
 # ---------------------------------------------------------------------------

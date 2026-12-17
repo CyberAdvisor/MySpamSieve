@@ -4,6 +4,29 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.0] — in testing
+
+Not released yet: it's on the branch `spam-sieve-2.0`.
+
+### Added
+- **iCloud Junk** is cleaned as well as Gmail Spam, with the same rules.
+- **A control panel** in your browser: see what was deleted and what's left, sweep or send the digest at any time, trash single messages, and change rules and settings.
+- **Better rules:** several conditions, exceptions, and plain matching (contains, is exactly, is the address) as well as patterns. **Try it** shows what a rule would catch before you save it.
+- Each rule can list its messages in the digest or only count them, and shows how many it has caught.
+- `daily.py` does the sweep and the digest from one Shortcut. Missed daily runs are reported.
+- App passwords are kept in the Mac's Keychain.
+- Automated tests, on pretend mail servers.
+
+### Changed
+- **Rules only move mail to Trash.** `perm_delete` on a rule is ignored. Permanent deletion is only for nonexistent sender domains, if switched on.
+- Rules check From, To and Subject as you see them, so one split over two lines or padded with odd spaces is no longer missed.
+- The digest covers both accounts. Its **Rule Deleted** section is now **Rule Trashed, count only**.
+
+### Safety fixes
+- The sweep no longer closes the folder in a way that could also remove messages another mail app had marked as deleted.
+- A rule whose pattern takes too long to check is left out of that run, instead of holding up the run.
+- If `config.json` can't be read, the last version that worked can be put back.
+
 ## [1.1.6] — 2026-12-12
 
 The documentation now follows the same layout as the other "My" projects.
