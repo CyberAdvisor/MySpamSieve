@@ -19,7 +19,7 @@ Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.6
+- **Version:** 2.0.7
 
 ---
 
@@ -47,7 +47,7 @@ It then emails you the digest. The digest is a step of its own, so it's sent eve
 - **In iCloud**, a message leaves Junk only after its copy in Trash has been read back and compared.
 - A rule with any mistake in it is skipped and reported. It never stops the other rules.
 - Any true/false setting with an invalid value is treated as off, the safer choice.
-- Reading never marks messages as read.
+- Reading never marks messages as read. iCloud mail is marked as read only when it's moved to Trash. If a move can't be finished, the message stays in Junk, and may be marked as read there.
 - **The control panel** answers only on your own Mac. Opening it needs a key that works once, other websites are refused, text from mail is never run as code, and app passwords are never sent to the page. It stops by itself a few minutes after you close it.
 - App passwords are kept in the Mac's Keychain. Revoke them from your Google or Apple account if you stop using My Spam Sieve.
 

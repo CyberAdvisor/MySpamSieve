@@ -4,6 +4,11 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [2.0.7] — 2026-12-22
+
+### Changed
+- iCloud mail moved to Trash is also marked as read, whether a rule, the Spam Domain check or **Trash it** moved it. Mail left in Junk isn't marked, unless a move was started and couldn't be finished. Gmail is unchanged.
+
 ## [2.0.6] — 2026-12-17
 
 ### Changed

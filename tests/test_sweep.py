@@ -26,6 +26,7 @@ class Sweep(pretend.Case):
             self.assertEqual(s.subjects(s.trash), ["A prize"])
             self.assertEqual(s.subjects("INBOX"), ["An Inbox message"])
             self.assertNotIn("\\Seen", s.folders[s.spam][0].flags)
+            self.assertEqual("\\Seen" in s.folders[s.trash][0].flags, s.kind == "icloud")
             self.assertFalse([c for c in s.log if c.startswith(("CLOSE", "EXPUNGE"))])
         self.assertEqual([(r["account"], r["matched_rule"], r["deletion_type"]) for r in self.records()],
                          [(k, n, h) for k in ("gmail", "icloud") for n, h in (("Prize", "trash"), ("Spam Domain", "permanent"), ("Spam Domain", "permanent"))])
@@ -169,7 +170,7 @@ class Deleting(pretend.Case):
 
     def test_every_fault(self):
         commands = {"gmail": ["SELECT", "SEARCH", "FETCH", "STORE .*Trash", "STORE .*Spam", r"STORE .*Deleted", "UID EXPUNGE"],
-                    "icloud": ["SELECT", "EXAMINE", "SEARCH", "FETCH", "COPY", r"STORE .*\+FLAGS", "UID EXPUNGE"]}
+                    "icloud": ["SELECT", "EXAMINE", "SEARCH", "FETCH", "STORE .*Seen", "COPY", r"STORE .*Deleted", "UID EXPUNGE"]}
         tried = 0
         for kind, names in commands.items():
             for name in names:
@@ -183,7 +184,7 @@ class Deleting(pretend.Case):
                                     s.fault = None
                                     sweep.run()
                                     self.assertEqual(s.subjects(s.spam), ["other"])
-        self.assertEqual(tried, 168)
+        self.assertEqual(tried, 180)
 
     def test_a_copy_that_isnt_the_same_leaves_the_original(self):
         for spoil in (lambda raw: raw[:-20], lambda raw: raw + b"\r\n", lambda raw: b"X-New: 1\r\n" + raw, lambda raw: b""):
@@ -269,7 +270,9 @@ class Guard(pretend.Case):
                     uid = str(box.uids()[0])
                     bad = [("EXPUNGE",), ("CLOSE",), ("SELECT", '"INBOX"'), ("UID", "EXPUNGE", "1:*"), ("UID", "STORE", "1:*", "+FLAGS", "(\\Deleted)"),
                            ("UID", "STORE", uid + ",2", "+FLAGS", "(\\Deleted)"), ("UID", "COPY", uid, '"INBOX"'), ("UID", "MOVE", uid, '"INBOX"'),
-                           ("APPEND", '"INBOX"'), ("DELETE", '"INBOX"'), ("UID", "FETCH", uid, "(BODY[])"), ("UID", "STORE", uid, "+FLAGS", "(\\Seen)")]
+                           ("APPEND", '"INBOX"'), ("DELETE", '"INBOX"'), ("UID", "FETCH", uid, "(BODY[])"), ("UID", "STORE", uid, "-FLAGS", "(\\Seen)")]
+                    if kind == "gmail" or not may_delete:
+                        bad.append(("UID", "STORE", uid, "+FLAGS", "(\\Seen)"))
                     if not may_delete:
                         bad += [("UID", "EXPUNGE", uid), ("UID", "STORE", uid, "+FLAGS", "(\\Deleted)"), ("SELECT", mailbox_io.quote(box.spam))]
                     for command in bad:

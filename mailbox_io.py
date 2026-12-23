@@ -7,15 +7,17 @@ sent. A connection can only look unless it's opened with may_delete=True, and
 then can only act on one message at a time, in Spam.
 
 Gmail: Trash is a label, so a message moves by changing its labels.
-iCloud: there's no "move". The message is copied to Trash, the copy is read
-back and compared, and only then is that one message removed from Junk.
+iCloud: there's no "move". The message is marked as read, so that its copy will
+be too, and copied to Trash. The copy is read back and compared, and only then
+is that one message removed from Junk.
 
 CLOSE is never sent: it would remove every message in the folder that any mail
 app had marked as deleted.
 
-Version: 2.0.0
+Version: 2.0.7
 
 Change log:
+  - v2.0.7 (2026-12-22): iCloud mail is marked as read when it's moved to Trash.
   - v2.0.0 (2026-12-17): New file. Finding Spam and deleting from Gmail moved here from
     common.py. Added iCloud. The folder is no longer closed with CLOSE, which
     could remove messages that 1.x hadn't chosen.
@@ -37,6 +39,7 @@ HOSTS = {"gmail": "imap.gmail.com", "icloud": "imap.mail.me.com"}
 TIMEOUT = 60
 WHOLE = "(UID BODY.PEEK[])"  # PEEK: reading doesn't mark mail as read
 DELETED = "(\\Deleted)"
+SEEN = "(\\Seen)"
 TRASH_WAITS = (0, 1, 3)  # seconds before each look for a copy in Trash
 # The special-use mark, then the usual name, of each folder. iCloud doesn't mark Junk.
 ROLES = {"spam": ("\\junk", {"gmail": "[Gmail]/Spam", "icloud": "Junk"}),
@@ -80,6 +83,8 @@ class Guarded:
         if what == "COPY":
             return self.kind == "icloud" and self.trash is not None and rest == (quote(self.trash),)
         if what == "STORE":
+            if self.kind == "icloud" and rest == ("+FLAGS", SEEN):
+                return True
             labels = (("+X-GM-LABELS", "(\\Trash)"), ("-X-GM-LABELS", "(\\Spam)"))
             return rest in (("+FLAGS", DELETED), ("-FLAGS", DELETED)) or (self.kind == "gmail" and rest in labels)
         return what == "EXPUNGE" and not rest
@@ -244,6 +249,8 @@ class Mailbox:
             raise CannotDelete("iCloud isn't showing its Trash folder (Deleted Messages), so nothing was moved out of iCloud "
                               "Junk. Delete any message in iCloud Mail, which makes the folder.")
         self._check_can_remove()
+        # Before the copy, because a copy keeps the marks: Trash is only ever opened to look.
+        _ok(self.imap.uid("STORE", str(uid), "+FLAGS", SEEN), "mark a message as read")
         self._copy_to_trash(uid, raw)
         self._remove(uid)
 
