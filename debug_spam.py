@@ -10,9 +10,10 @@ Usage:
     python3 debug_spam.py            # check all rules against all spam
     python3 debug_spam.py 42         # only message number 42, in full
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Suppress domain details and clean subject displays.
   - v2.0.0 (2026-12-17): Covers both accounts and the new rules.
   - v1.1.0 (2026-12-12): Prints which folder is Spam (found by its \\Junk
     flag), reports the per-rule perm_delete that sweep.py would apply, and
@@ -32,6 +33,7 @@ import mailbox_io
 from accounts import load_accounts
 from common import extract_fields, get_bool_setting, load_config, parse_message, printable, run_safely
 from rules import compile_rules, first_match
+from common import display_subject
 from sweep import domain_status
 
 
@@ -84,12 +86,14 @@ def run(only: Optional[int] = None) -> None:
                 fields = extract_fields(msg)
                 status = domain_status(fields["from"])
                 rule = first_match(fields, rules, lambda r: print(f'    The rule "{r.name}" is too slow.'))
-                if status == "unregistered":
-                    verdict = "deleted permanently: " if forever else "moved to Trash: "
+                if status in ("unregistered", "dotless"):
+                    verdict = "deleted permanently: " if forever and status == "unregistered" else "moved to Trash: "
                     verdict += "the sender's domain doesn't exist"
+                    print(f"    Would be:     {verdict}")
+                    continue
                 else:
                     verdict = f"moved to Trash by the rule {rule.name}" if rule else "left alone"
-                print(f"\n[{number}] {printable(fields['subject'])}")
+                print(f"\n[{number}] {display_subject(fields['subject'])}")
                 print(f"    From:         {printable(fields['from'])}")
                 print(f"    Domain check: {status}")
                 print(f"    First rule:   {rule.name if rule else 'none'}")

@@ -2,9 +2,12 @@
 Shared utilities for My Spam Sieve: settings, message reading, logs, and
 running a script so that whatever stops it is reported.
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Preserve prior settings, assign rule IDs and clean displayed subjects.
+  - v2.2.0 (2026-12-29): without_repeats() shows a problem that keeps happening once,
+    with how often it did.
   - v2.0.6 (2026-12-17): The "already running" message has a name, so the control panel
     can tell it from a problem.
   - v2.0.2 (2026-12-17): Messages no longer point to config.json.example, which has
@@ -60,6 +63,7 @@ import logging
 import os
 import re
 import shutil
+import secrets
 import sys
 import tempfile
 import time
@@ -71,7 +75,6 @@ from email.errors import HeaderParseError
 from email.header import decode_header
 from email.message import Message
 from email.utils import parseaddr
-from typing import Optional
 from zoneinfo import ZoneInfo
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +89,7 @@ CONFIG_BEFORE_2_PATH = os.path.join(BASE_DIR, "config.before-2.0.json")
 CONFIG_LAST_GOOD_PATH = os.path.join(BASE_DIR, "config.last-good.json")
 RUN_LOCK_PATH = os.path.join(BASE_DIR, "run.lock")
 CONFIG_LOCK_PATH = os.path.join(BASE_DIR, "config.lock")
+SEEN_PATH = os.path.join(BASE_DIR, "seen.json")
 
 
 def load_project_version(path: str = VERSION_PATH) -> str:
@@ -169,6 +173,8 @@ def load_config(path: str = CONFIG_PATH) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         try:
             config = json.load(f)
+        except UnicodeDecodeError as e:
+            raise UserFacingError("Settings must be UTF-8. Restore a readable copy.") from e
         except json.JSONDecodeError as e:
             raise UserFacingError(
                 f"config.json is not valid JSON: {e.msg} at line {e.lineno}, column {e.colno}. "
@@ -209,12 +215,78 @@ def _write_json(value: dict, path: str) -> None:
         raise
 
 
+PREVIOUS = os.path.join(BASE_DIR, "before-3.0")
+
+
+def preserve_previous():
+    """Publish a complete local recovery folder only after all copies succeed."""
+    if os.path.isdir(PREVIOUS):
+        if os.path.islink(PREVIOUS) or not os.path.isfile(os.path.join(PREVIOUS, "config.json")):
+            raise UserFacingError("The before-3.0 recovery folder is incomplete. Keep it and check the backup before upgrading.")
+        return
+    with tempfile.TemporaryDirectory(dir=BASE_DIR, prefix=".migration-") as folder:
+        for source in (CONFIG_PATH, CONFIG_LAST_GOOD_PATH, STATE_PATH, SEEN_PATH, LOG_JSONL_PATH, ERROR_LOG_PATH):
+            if os.path.isfile(source):
+                target = os.path.join(folder, os.path.basename(source))
+                shutil.copyfile(source, target)
+                os.chmod(target, 0o600)
+        os.rename(folder, PREVIOUS)
+
+
+def assign_ids(config):
+    items = [r for r in config.get("rules", []) if isinstance(r, dict)]
+    ids = [r.get("id") for r in items]
+    changed = False
+    for item, key in zip(items, ids):
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key) or ids.count(key) != 1:
+            item["id"] = secrets.token_hex(16)
+            changed = True
+    return changed
+
+
+def valid_recipient(value):
+    if not isinstance(value, str):
+        return False
+    address = value.strip()
+    if len(address) > 254 or address.lower() == "you@example.com" or address.count("@") != 1:
+        return False
+    local, domain = address.split("@")
+    return (len(local) <= 64 and all(re.fullmatch(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+", part)
+                                    for part in local.split(".")) and "." in domain and
+            all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in domain.split(".")))
+
+
 def save_config(config: dict) -> None:
     """Write config.json. Before 2.0 first changes it, the file as it was is
     kept as config.before-2.0.json."""
+    preserve_previous()
+    assign_ids(config)
     if os.path.exists(CONFIG_PATH) and not os.path.exists(CONFIG_BEFORE_2_PATH):
         shutil.copy2(CONFIG_PATH, CONFIG_BEFORE_2_PATH)
     _write_json(config, CONFIG_PATH)
+    keep_last_good(config)
+
+
+def settings_lock():
+    return _locked(CONFIG_LOCK_PATH, 10, "Settings are busy. Try again in a minute.")
+
+
+def active_account(account, config):
+    import accounts
+    if not account.enabled or account not in accounts.load_accounts(config)[0]:
+        raise UserFacingError("The account changed or was switched off. Nothing was moved. Refresh the list.")
+
+
+def refresh_spare():
+    with settings_lock():
+        current = load_config()
+        preserve_previous()
+        if assign_ids(current):
+            save_config(current)
+        else:
+            keep_last_good(current)
+        return current
 
 
 @contextlib.contextmanager
@@ -236,6 +308,10 @@ def _locked(path: str, wait: float, busy: str):
 ALREADY_RUNNING = "A sweep or digest is already running, so this one didn't start. Try again in a minute."
 
 
+# seconds something asked for by hand waits for an automatic sweep to finish
+MOMENT = 10
+
+
 def one_run_at_a_time(wait: float = 0):
     """Held while sweeping or sending a digest, so that two runs never delete
     from the same folder or report the same deletions."""
@@ -246,11 +322,15 @@ def one_run_at_a_time(wait: float = 0):
 def changing_config():
     """Yields the config as it is now, and saves it afterwards. Everything
     that changes config.json uses this, so no change undoes another."""
-    with _locked(CONFIG_LOCK_PATH, 10, "Settings are being changed somewhere else, so nothing was saved. Try again in a minute."):
+    with settings_lock():
         config = load_config()
         before = json.dumps(config)
         yield config
         if json.dumps(config) != before:
+            previous = json.loads(before)
+            for key in ("spam_domain_perm_delete", "sweep_automatically"):
+                if previous.get(key) is True and config.get(key) is not True:
+                    config[key + "_epoch"] = secrets.token_hex(12)
             save_config(config)
 
 
@@ -264,8 +344,7 @@ def keep_last_good(config: dict) -> None:
 
 
 def load_state() -> dict:
-    """When things last ran. It's only for telling people, so an unreadable
-    file counts as an empty one."""
+    """Read display data conservatively. A lost reporting history makes mail new again."""
     try:
         with open(STATE_PATH, "r", encoding="utf-8") as f:
             state = json.load(f)
@@ -274,18 +353,41 @@ def load_state() -> dict:
         return {}
 
 
+@contextlib.contextmanager
+def edit_state():
+    with _locked(STATE_PATH + ".lock", 10, "Activity is busy. Try again shortly."):
+        try:
+            with open(STATE_PATH, encoding="utf-8") as source:
+                state = json.load(source)
+            if not isinstance(state, dict):
+                raise ValueError("Unexpected state format")
+        except FileNotFoundError:
+            state = {}
+        except ValueError:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            # Never silently overwrite history that may be recoverable.
+            with tempfile.TemporaryDirectory(dir=BASE_DIR, prefix=".migration-") as temp:
+                shutil.copyfile(STATE_PATH, os.path.join(temp, "state.json"))
+                os.rename(temp, os.path.join(BASE_DIR, "damaged-state-" + stamp + "-" + secrets.token_hex(4)))
+            logger.warning("Saved unreadable activity history separately. Counts are incomplete and remaining mail may appear again.")
+            state = {}
+        yield state
+        _write_json(state, STATE_PATH)
+
+
 def note_state(**changes) -> None:
     try:
-        _write_json({**load_state(), **changes}, STATE_PATH)
-    except OSError as e:
+        with edit_state() as state:
+            state.update(changes)
+    except (Busy, OSError) as e:
         logger.warning("Could not save when this ran: %s", e)
 
 
-def record_rule_hit(config: dict, rule_name: str, date_str: str, caught: int) -> None:
+def record_rule_hit(config: dict, rule_id: str, date_str: str, caught: int) -> None:
     """Note on a rule when it last caught something, and add to its total.
     The total counts from the first sweep with 2.0: 1.x kept only the date."""
     for rule in config.get("rules", []):
-        if isinstance(rule, dict) and rule.get("name") == rule_name:
+        if isinstance(rule, dict) and rule.get("id") == rule_id:
             rule["last_hit"] = date_str
             rule["total_hits"] = total_hits(rule) + caught
             return
@@ -459,6 +561,51 @@ def one_line(text) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Unicode Emoji property ranges generated with Node's Unicode tables.
+# Preserve digits, punctuation and copyright symbols outside emoji sequences.
+_EMOJI = re.compile(
+    r"[0-9#*]\ufe0f?\u20e3|[©®™]\ufe0f|[\ufe0e\ufe0f\u20e3"
+    r"\U0000203c\U00002049\U00002139\U00002194-\U00002199\U000021a9-\U000021aa"
+    r"\U0000231a-\U0000231b\U00002328\U000023cf\U000023e9-\U000023f3\U000023f8-\U000023fa"
+    r"\U000024c2\U000025aa-\U000025ab\U000025b6\U000025c0\U000025fb-\U000025fe"
+    r"\U00002600-\U00002604\U0000260e\U00002611\U00002614-\U00002615\U00002618"
+    r"\U0000261d\U00002620\U00002622-\U00002623\U00002626\U0000262a"
+    r"\U0000262e-\U0000262f\U00002638-\U0000263a\U00002640\U00002642\U00002648-\U00002653"
+    r"\U0000265f-\U00002660\U00002663\U00002665-\U00002666\U00002668\U0000267b"
+    r"\U0000267e-\U0000267f\U00002692-\U00002697\U00002699\U0000269b-\U0000269c\U000026a0-\U000026a1"
+    r"\U000026a7\U000026aa-\U000026ab\U000026b0-\U000026b1\U000026bd-\U000026be\U000026c4-\U000026c5"
+    r"\U000026c8\U000026ce-\U000026cf\U000026d1\U000026d3-\U000026d4\U000026e9-\U000026ea"
+    r"\U000026f0-\U000026f5\U000026f7-\U000026fa\U000026fd\U00002702\U00002705"
+    r"\U00002708-\U0000270d\U0000270f\U00002712\U00002714\U00002716"
+    r"\U0000271d\U00002721\U00002728\U00002733-\U00002734\U00002744"
+    r"\U00002747\U0000274c\U0000274e\U00002753-\U00002755\U00002757"
+    r"\U00002763-\U00002764\U00002795-\U00002797\U000027a1\U000027b0\U000027bf"
+    r"\U00002934-\U00002935\U00002b05-\U00002b07\U00002b1b-\U00002b1c\U00002b50\U00002b55"
+    r"\U00003030\U0000303d\U00003297\U00003299\U0001f004"
+    r"\U0001f0cf\U0001f170-\U0001f171\U0001f17e-\U0001f17f\U0001f18e\U0001f191-\U0001f19a"
+    r"\U0001f1e6-\U0001f1ff\U0001f201-\U0001f202\U0001f21a\U0001f22f\U0001f232-\U0001f23a"
+    r"\U0001f250-\U0001f251\U0001f300-\U0001f321\U0001f324-\U0001f393\U0001f396-\U0001f397\U0001f399-\U0001f39b"
+    r"\U0001f39e-\U0001f3f0\U0001f3f3-\U0001f3f5\U0001f3f7-\U0001f4fd\U0001f4ff-\U0001f53d\U0001f549-\U0001f54e"
+    r"\U0001f550-\U0001f567\U0001f56f-\U0001f570\U0001f573-\U0001f57a\U0001f587\U0001f58a-\U0001f58d"
+    r"\U0001f590\U0001f595-\U0001f596\U0001f5a4-\U0001f5a5\U0001f5a8\U0001f5b1-\U0001f5b2"
+    r"\U0001f5bc\U0001f5c2-\U0001f5c4\U0001f5d1-\U0001f5d3\U0001f5dc-\U0001f5de\U0001f5e1"
+    r"\U0001f5e3\U0001f5e8\U0001f5ef\U0001f5f3\U0001f5fa-\U0001f64f"
+    r"\U0001f680-\U0001f6c5\U0001f6cb-\U0001f6d2\U0001f6d5-\U0001f6d8\U0001f6dc-\U0001f6e5\U0001f6e9"
+    r"\U0001f6eb-\U0001f6ec\U0001f6f0\U0001f6f3-\U0001f6fc\U0001f7e0-\U0001f7eb\U0001f7f0"
+    r"\U0001f90c-\U0001f93a\U0001f93c-\U0001f945\U0001f947-\U0001f9ff\U0001fa70-\U0001fa7c\U0001fa80-\U0001fa8a"
+    r"\U0001fa8e-\U0001fac6\U0001fac8\U0001facd-\U0001fadc\U0001fadf-\U0001faea\U0001faef-\U0001faf8"
+    r"]")
+
+
+def clean_subject(value):
+    text = _EMOJI.sub("", str(value or ""))
+    return " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
+
+
+def display_subject(value, limit=200):
+    return printable(clean_subject(value), limit) or "(no subject)"
+
+
 def printable(text, limit: int = 200) -> str:
     """Text from a stranger's email, made safe to store and show."""
     text = one_line(text)
@@ -569,6 +716,22 @@ def read_error_log() -> list[str]:
         return []
     with open(ERROR_LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
         return [line.rstrip("\n") for line in f if line.strip()]
+
+
+_LOGGED = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d,\d+ [A-Z]+ version=\S+ (.*)")
+
+
+def without_repeats(lines: list) -> list[str]:
+    """The same lines, but a problem reported several times is shown once,
+    where it last happened, with how often and since when. Sweeping all day,
+    one problem would otherwise fill the digest."""
+    times: dict = {}
+    for line in lines:
+        found = _LOGGED.fullmatch(line)
+        what = found.group(2) if found else line
+        count, since, _ = times.pop(what, (0, found and found.group(1), None))
+        times[what] = (count + 1, since, line)
+    return [line if count == 1 or not since else f"{line} ({count} times since {since})" for count, since, line in times.values()]
 
 
 def clear_error_log(reported_count: int) -> None:

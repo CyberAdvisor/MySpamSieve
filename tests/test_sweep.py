@@ -92,7 +92,7 @@ class Sweep(pretend.Case):
         self.assertTrue(sweep.run())
         self.assertEqual(gmail.subjects(gmail.trash), ["A prize"])
         self.assertEqual(json.load(open(common.CONFIG_BEFORE_2_PATH)), old)
-        self.assertEqual(json.load(open(common.CONFIG_LAST_GOOD_PATH)), old)
+        self.assertEqual(json.load(open(common.CONFIG_LAST_GOOD_PATH)), self.saved_config())
 
     def test_icloud_login_by_first_part_of_address(self):
         icloud = self.server("icloud", [message(subject="A prize")])
@@ -157,8 +157,9 @@ class Deleting(pretend.Case):
         if prepare:
             prepare(s)
         self.config([PRIZE], kinds=[kind], spam_domain_perm_delete=True)
+        names = dict(zip((str(m.uid) for m in s.folders[s.spam]), s.subjects(s.spam)))
         fine = sweep.run()
-        counted = [r["subject"] for r in self.records()]
+        counted = [names[r["uid"]] for r in self.records()]
         left, trash = s.subjects(s.spam), s.subjects(s.trash)
         self.assertIn("other", left)
         for subject in ("prize 1", "prize 2"):

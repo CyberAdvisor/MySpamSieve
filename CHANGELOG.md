@@ -4,6 +4,33 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [3.0.0] — Unreleased
+
+- Home, Rules and Settings stay in one vertical column at every window width.
+- Added support email drafts, issue reporting from Home and direct opening in the mail app. Subjects contain only the app name and message type. Users send from their own mail app.
+- Added privacy-safe diagnostic summaries and a separate record of the last successful sweep.
+- Added per-account monitoring status, automatic 15-minute fallback for refused IDLE, immediate arrival handling and cancellation of queued automatic work. Daily and manual checks remain available.
+- Restricted permanent deletion to confirmed nonexistent dotted domains with permission. Recovery disables permanent deletion and preserves damaged settings separately. Manual actions recheck the current account and target.
+- Improved address matching, subject cleanup and exceptions. Rules keep their history through renaming. Try it reports coverage, exceptions and unreadable messages.
+- Digests lead with problems and newly reported mail. Daily delivery remains the default, with optional attention-only delivery and weekly confirmation. Only enabled accounts can send to the single validated recipient.
+- Added monthly workload summaries and 30-day rule counts. Only verified removals count. New domain removal logs omit subject and sender.
+- Before updating, read [Updating to 3.0](README.md#updating-to-30) for migration, the first recheck and recovery.
+
+## [2.2.0] — 2026-12-29
+
+### Added
+- **Automatic sweeping:** your mail is swept as soon as junk arrives, usually within a minute. Switch it on in **Settings**; it's off until then. A small program keeps a connection open to each account, and the mail server says when something arrives. It checks only mail it hasn't checked before; the daily run and **Sweep now** still check everything.
+- Home and the digest say if automatic sweeping has stopped. The daily run, and opening the control panel, start it again.
+
+### Changed
+- A problem that keeps happening is shown once in the digest and on Home, with how often and since when.
+- **Trash it**, **Sweep now** and **Send digest now** wait up to 10 seconds for a sweep that's already running, instead of refusing at once.
+- Home reads what's left again after a sweep it didn't start.
+
+### Safety
+- The connections that wait for mail can't read or change it.
+- What may be deleted, and how, hasn't changed. A message that should have been moved but couldn't be is tried again by the next sweep. If there's any doubt about which messages have been checked, all are checked again.
+
 ## [2.0.7] — 2026-12-22
 
 ### Changed

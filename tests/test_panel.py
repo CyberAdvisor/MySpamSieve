@@ -1,6 +1,7 @@
 """The control panel, started as it really is, on pretend mail."""
 import http.client
 import json
+from pathlib import Path
 import os
 import re
 import stat
@@ -14,6 +15,7 @@ from tests import pretend
 from tests.pretend import PASSWORDS, PLACE, SOURCE, message, rule
 import common
 import panel
+import sweeper
 
 PRIZE = rule("Prize", "subject", "prize", list_in_digest=False)
 GONE = "X <a@gone-away.example>"
@@ -236,7 +238,7 @@ class Panel(pretend.Case):
         mark = state["left"]["folders"][0]["mail"][0]["id"]
         self.assertEqual(self.ask("trash", {"id": mark})[0], 200)
         rule_now = {k: state["rules"][0][k] for k in ("on", "all", "except")}
-        for name, listed, mail in (("Prize", True, ["prize 1", "prize 1"]), ("Prize", False, []), ("Renamed", True, [])):
+        for name, listed, mail in (("Prize", True, ["prize 1", "prize 1"]), ("Prize", False, []), ("Renamed", True, ["prize 1", "prize 1"])):
             code, answer = self.ask("rule/save", {"revision": self.state()["revision"], "index": 0, "rule": {**rule_now, "name": name, "listed": listed}})
             self.assertEqual(code, 200, answer)
             self.assertEqual(shown(answer["state"]), {"Your rule: Prize": (2, mail), panel.TRASHED_BY_YOU: (1, [HOSTILE])})
@@ -307,7 +309,7 @@ class Panel(pretend.Case):
         now = lambda: self.state()["revision"]
         code, answer = self.ask("rule/save", {"rule": NEW, "index": None, "revision": now()})
         self.assertEqual(code, 200, answer)
-        self.assertEqual(self.saved_config()["rules"][1], {"name": "Shop", "enabled": True, "list_in_digest": True, "all": NEW["all"]})
+        self.assertEqual({k: v for k, v in self.saved_config()["rules"][1].items() if k != "id"}, {"name": "Shop", "enabled": True, "list_in_digest": True, "all": NEW["all"]})
         self.assertEqual([r["listed"] for r in answer["state"]["rules"]], [False, True])
         stale = answer["state"]["revision"]
         self.assertEqual(self.ask("rule/move", {"index": 1, "to": 0, "revision": stale})[0], 200)
@@ -348,6 +350,7 @@ class Panel(pretend.Case):
         self.read()
         code, answer = self.ask("rule/try", {"rule": {**NEW, "except": [{"field": "subject", "match": "contains", "pattern": "PRIZE"}]}})
         self.assertEqual((code, answer["tried"]["total"], [m["subject"] for m in answer["tried"]["caught"]]), (200, 6, [HOSTILE, HOSTILE]))
+        self.assertEqual((answer["tried"]["excluded"], answer["tried"]["unknown"]), (2, 0))
         self.assertEqual([len(s.folders[s.spam]) for s in self.servers.values()], [3, 3])
 
     def test_a_pattern_that_never_finishes(self):
@@ -383,6 +386,27 @@ class Panel(pretend.Case):
         self.assertIs(self.saved_config()["spam_domain_perm_delete"], False)
         self.assertEqual([f["label"] for f in self.read()["left"]["folders"]], ["Gmail"])
 
+    def test_automatic_sweeping(self):
+        self.open()
+        auto = self.read()["auto"]
+        self.assertEqual((auto["on"], auto["last"], auto["problem"], auto["stopped"]), (False, None, None, False))
+        code, answer = self.ask("auto", {"on": True})
+        self.addCleanup(lambda: self.config(sweep_automatically=False))
+        self.assertEqual((code, answer["state"]["auto"]["on"], answer["state"]["auto"]["stopped"]), (200, True, False), answer)
+        totals = lambda s: [f["total"] for f in s["left"]["folders"]]
+        state = self.until(lambda s: s["auto"]["last"] and totals(s) == [1, 1] and not s["left"]["reading"])  # it swept, and the page caught up
+        self.assertIsNone(state["finished"])
+        self.until(lambda s: [(w["folder"], w["mode"]) for w in s["auto"]["watched"]] == [(f, "Real-time") for f in ("Gmail Spam", "iCloud Junk")])
+        code, answer = self.ask("auto", {"on": "yes"})
+        self.assertEqual((code, answer["state"]["auto"]["on"]), (200, False))
+        end = time.time() + 10
+        while sweeper.running() and time.time() < end:
+            time.sleep(0.05)
+        self.config([PRIZE], sweep_automatically=True)  # as after the Mac restarts
+        self.assertTrue(self.state()["auto"]["stopped"])
+        self.config([PRIZE], sweep_automatically="yes")
+        self.assertIn("couldn't be understood", self.state()["auto"]["problem"])
+
     def test_moving_from_1x(self):
         with open(common.CREDENTIALS_PATH, "w") as f:
             json.dump({"email": "me@gmail.example", "app_password": "abcd abcd abcd abcd"}, f)
@@ -391,10 +415,12 @@ class Panel(pretend.Case):
         self.open(write=False, passwords={})
         state = self.state()
         self.assertEqual((state["accounts"][0]["old"], state["oldFile"], state["rules"][1]["broken"]), (True, False, True))
-        self.refused("old-file", {}, "isn't in the Keychain yet")
+        self.refused("old-file", {}, "Verify the original Gmail")
         code, answer = self.ask("account/save", {"kind": "gmail", "address": "me@gmail.example", "password": ""})
         self.assertEqual((code, answer["state"]["oldFile"], answer["state"]["accounts"][0]["old"]), (200, True, False), answer)
-        self.assertEqual(self.ask("old-file")[0], 200)
+        self.refused("old-file", {}, "confirm removal")
+        self.assertTrue(os.path.exists(common.CREDENTIALS_PATH))
+        self.assertEqual(self.ask("old-file", {"confirm": True})[0], 200)
         self.assertFalse(os.path.exists(common.CREDENTIALS_PATH))
 
     def test_settings_that_have_gone(self):
@@ -420,4 +446,4 @@ class Panel(pretend.Case):
         self.assertEqual((code, answer["unreadable"], answer["spare"]), (409, True, True))
         self.assertEqual(self.ask("restore")[0], 200)
         self.assertEqual(self.saved_config()["rules"][0]["name"], good["rules"][0]["name"])
-        self.assertEqual(open(panel.BROKEN_PATH).read(), '{"rules": [')
+        self.assertEqual(next(Path(PLACE).glob("config.broken-*.json")).read_text(), '{"rules": [')

@@ -90,11 +90,16 @@ class SameAs116(pretend.Case):
             before = len(self.records())
             self.assertTrue(sweep.run())
             new_log = self.records()[before:]
-            self.assertEqual([(r["uid"], r["matched_rule"], r["from"], r["subject"]) for r in old_log],
-                             [(r["uid"], r["matched_rule"], r["from"], r["subject"]) for r in new_log])
+            self.assertEqual([(r["uid"], r["matched_rule"]) for r in old_log],
+                             [(r["uid"], r["matched_rule"]) for r in new_log])
+            for was, now in zip(old_log, new_log):
+                if now["check"] == "domain":
+                    self.assertTrue({"subject", "from"}.isdisjoint(now))
+                else:
+                    self.assertEqual((was["from"], was["subject"]), (now["from"], now["subject"]))
             self.assertEqual([m.raw for m in old.folders[old.spam]], [m.raw for m in new.folders[new.spam]])
             for was, now in zip(old_log, new_log):
-                self.assertEqual(now["deletion_type"], was["deletion_type"] if was["matched_rule"] == "Spam Domain" else "trash")
+                self.assertEqual(now["deletion_type"], was["deletion_type"] if was["matched_rule"] == "Spam Domain" and "@nodots" not in was["from"] else "trash")
             caught = {r["matched_rule"] for r in old_log}
             self.assertEqual(caught, {"prize", "forever", "deep", "alias", "link", "Spam Domain"})
             sys.__stderr__.write(f"\n{len(spam)} messages: both versions caught the same {len(old_log)}, left the same {len(spam) - len(old_log)}\n")

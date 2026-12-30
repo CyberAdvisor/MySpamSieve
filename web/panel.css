@@ -4,13 +4,13 @@ body { margin: 0; background: #fff; color: #1c1c1e; font: 16px/1.45 -apple-syste
 a { color: #2f5da8; } a:hover { color: #1f4380; }
 .page { display: flex; flex-wrap: wrap; min-height: 100vh; }
 nav { flex: 1 1 210px; background: #f2f2f4; padding: 24px 14px; display: flex; flex-direction: column; gap: 20px; }
-#side { display: flex; flex-wrap: wrap; gap: 4px; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
 .brand svg { border-radius: 9px; flex: none; }
 .version { display: block; width: max-content; padding: 4px 0; font-size: 13px; font-weight: 600; text-decoration: none; } .version:hover { text-decoration: underline; }
 .brand strong { font-size: 17px; line-height: 1.2; }
-.screens { display: flex; flex-wrap: wrap; gap: 4px; }
-.screens button { flex: 1 1 100px; min-width: 96px; text-align: left; padding: 0 12px; border: 0; background: transparent; font-size: 16px; font-weight: 600; }
+/* Change log: v3.0.0 (2026-12-30) Keep navigation in one column at every width. */
+.screens { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.screens button { min-width: 0; text-align: left; padding: 0 12px; border: 0; background: transparent; font-size: 16px; font-weight: 600; }
 .screens button[aria-current="page"] { background: #2f5da8; color: #fff; }
 main { flex: 999 1 560px; min-width: 0; padding: 32px clamp(16px, 4vw, 48px) 96px; max-width: 1060px; display: flex; flex-direction: column; gap: 28px; outline: 0; }
 h1 { margin: 0; font-size: 32px; line-height: 1.1; letter-spacing: -0.01em; }
@@ -58,3 +58,10 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .top > div.state { flex-direction: row; }
 .line.last { border: 0; padding: 0; }
 .top > .buttons { flex-direction: row; }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; }
+.metrics strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.metrics p { margin: .15rem 0 0; }
+/* Change log: v3.0.0 (2026-12-30) Support form. */
+.field textarea { font: inherit; color: inherit; line-height: 1.4; width: 100%; resize: vertical; padding: 10px 12px; border: 1px solid #b9b9c0; border-radius: 8px; background: white; }
+.field textarea:focus-visible { outline: 3px solid #f0a020; outline-offset: 2px; }

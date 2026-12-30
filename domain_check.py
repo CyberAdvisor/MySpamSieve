@@ -18,9 +18,10 @@ v1.1.1 this used socket.gethostbyname(), which on macOS gives the same
 error for "exists, no address" as for "does not exist", so real senders
 could be flagged.)
 
-Version: 1.1.6
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Classify dotless domains separately for Trash only.
   - v1.1.6 (2026-12-12): Messages that point to the documentation now name
     a step in the new INSTALL.md or a named section of README.md, since the
     README's numbered setup sections moved to INSTALL.md.
@@ -190,7 +191,7 @@ def query_rcode(server: str, name: str) -> Optional[int]:
                 reply_id, flags = struct.unpack(">HH", reply[:4])
                 is_response = bool(flags & 0x8000)
                 same_question = reply[12:12 + len(question)].lower() == question.lower()
-                if reply_id == query_id and is_response and same_question:
+                if reply_id == query_id and is_response and same_question and not (flags & 0x0200):
                     return flags & 0x000F
     except (socket.timeout, OSError):
         return None
@@ -247,14 +248,12 @@ def check_domain_registration(domain: str) -> str:
                            normalize_domain()) -- never a spam signal
       - "registered"   -- DNS says the domain exists (whether or not it
                            has a website address)
-      - "unregistered" -- either the domain has no dot at all (e.g.
-                           'zdmcWfwdOzmoE', structurally invalid -- no
-                           real domain has zero dots) or DNS answers
-                           NXDOMAIN while known domains are confirmed
+      - "dotless"       -- Trash only, without a DNS lookup
+      - "unregistered" -- confirmed NXDOMAIN with working DNS
       - "unknown"       -- no usable DNS answer (DNS down, no DNS server
                            listed, timeouts) -- never a spam signal
 
-    Only "unregistered" may lead to a deletion.
+    Only "unregistered" may authorize permanent deletion.
     """
     if not domain:
         return "unknown"
@@ -266,7 +265,7 @@ def check_domain_registration(domain: str) -> str:
     if "." not in reg_domain:
         # No dot anywhere -- structurally cannot be a real internet
         # domain (every real domain is at least label.tld).
-        return "unregistered"
+        return "dotless"
 
     if reg_domain in _domain_status_cache:
         return _domain_status_cache[reg_domain]

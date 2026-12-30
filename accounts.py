@@ -8,9 +8,10 @@ config.json may hold:
 App passwords are in the Keychain. Until Gmail is set up that way, it's read
 from 1.x's credentials.json, so the daily run carries on after updating.
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Use only enabled accounts for digest delivery.
   - v2.0.0 (2026-12-17): New file. load_credentials() moved here from common.py.
 """
 import json
@@ -19,7 +20,7 @@ from typing import Optional
 
 import common
 import keychain
-from common import UserFacingError, logger
+from common import UserFacingError
 
 KINDS = ("gmail", "icloud")
 LABELS = {"gmail": "Gmail", "icloud": "iCloud"}
@@ -111,5 +112,5 @@ def password(account: Account) -> str:
 
 def for_digest(found: list[Account]) -> list[Account]:
     """The accounts to send the digest from, in the order to try them."""
-    return sorted(found, key=lambda a: KINDS.index(a.kind))
+    return sorted((a for a in found if a.enabled), key=lambda a: KINDS.index(a.kind))
 

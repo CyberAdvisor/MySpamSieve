@@ -4,9 +4,10 @@ App passwords in this Mac's Keychain.
 A password is handed to macOS on standard input, so it never appears in a
 command line, where other programs could see it, nor in a file or a log.
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Keep password access separate from account migration verification.
   - v2.0.0 (2026-12-17): New file.
 """
 import re

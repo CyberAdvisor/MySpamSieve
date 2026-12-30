@@ -26,19 +26,19 @@ class Digest(pretend.Case):
     def test_counts_by_rule_and_lists_whats_left(self):
         self.assertTrue(daily.run())
         text = self.text()
-        self.assertIn("Rule Trashed: 0\n" + "-" * 50 + "\n(none)\n\nRule Trashed, count only: 3\n" + "-" * 50 + "\nPrize: 3\n", text)
+        self.assertIn("Rule Trashed, count only: 3\n" + "-" * 50 + "\nPrize: 3\n", text)
         self.assertIn("DNS Deleted: 2\n" + "-" * 50 + "\n2 spam emails from nonexistent sender domains (Spam Domain check)\n", text)
         self.assertNotIn("DNS Trashed", text)
         self.assertNotIn("Nowhere", text)
-        self.assertIn("Remaining: 2\n" + "-" * 50 + "\nFrom: Someone <a@shop.example> | Subject: Still here\n"
+        self.assertIn("New messages requiring review: 2\n" + "-" * 50 + "\nFrom: Someone <a@shop.example> | Subject: Still here\n"
                       "From: Someone <a@shop.example> | Subject: Still here | iCloud\n", text)
-        self.assertIn("Errors since last digest: 0", text)
+        self.assertNotIn("Attention required", text)
         self.assertNotIn("prize 1", text)
         self.assertEqual(self.post.sent[0][0], "gmail")
 
     def test_a_rule_can_list_its_messages(self):
         sweep.run()
-        old = {k: v for k, v in PRIZE.items() if k != "list_in_digest"}  # as 1.x saved it
+        old = {k: v for k, v in self.saved_config()["rules"][0].items() if k != "list_in_digest"}  # as 1.x saved it
         for item, summary, shown in (({**old, "list_in_digest": True}, True, True), (old, False, True), ({**old, "perm_delete": True}, False, True),
                                      ({**old, "perm_delete": True}, True, False), ({**old, "list_in_digest": "yes"}, False, False)):
             body = digest.build_digest_body(self.records(), [], [], None, digest.rules_listed({"rules": [item, 7], "rule_deleted_summary_only": summary}))
@@ -55,8 +55,9 @@ class Digest(pretend.Case):
         digest.run()
         self.assertIn("count only: 1\n", self.text())
         digest.run()
-        self.assertIn("count only: 0\n", self.text())
-        self.assertIn("DNS Deleted: 0\n", self.text())
+        self.assertNotIn("count only:", self.text())
+        self.assertIn("Previously reported: 2", self.text())
+        self.assertNotIn("DNS Deleted:", self.text())
 
     def test_failed_send_loses_nothing(self):
         sweep.run()
@@ -102,7 +103,8 @@ class Digest(pretend.Case):
         common.append_log({"from": "a", "subject": "b", "matched_rule": "Spam Domain", "deletion_type": "permanent", "version": "1.1.6"})
         open(common.LOG_JSONL_PATH, "a").write('{"half\n')
         digest.run()
-        self.assertIn("Rule Deleted: 1\n" + "-" * 50 + "\nOld rule: 1\n\nDNS Deleted: 1\n" + "-" * 50 + "\n1 spam email from", self.text())
+        self.assertIn("Rule Deleted: 1\n" + "-" * 50 + "\nOld rule: 1", self.text())
+        self.assertIn("DNS Deleted: 1\n" + "-" * 50 + "\n1 spam email from", self.text())
         self.assertIn("line 3 could not be read", self.problems())
 
     def test_says_if_daily_runs_were_missed(self):

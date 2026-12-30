@@ -2,24 +2,34 @@
 
 **Free, automatic Gmail and iCloud spam clean-up for Mac**
 
-My Spam Sieve cleans out your Gmail Spam and iCloud Junk folders and emails you a daily digest, so you only look through them when something real may be there. Rules you write move spam to Trash, and an automatic check catches senders whose domain doesn't exist. The digest tells you what went and what's left.
+My Spam Sieve cleans out your Gmail Spam and iCloud Junk folders and by default emails you a daily digest, so you only look through them when something real may be there. Rules you write move spam to Trash, and an automatic check catches senders whose domain doesn't exist. The digest tells you what went and what's left.
 
 It is part of the "My" family of free utilities from [Michael Lines](https://michaellines.fyi/tools). Unlike most of the others, it is not a hosted web app: it runs on your Mac, from macOS Shortcuts.
 
-Coming from an earlier version? See [Upgrading from 1.x](#upgrading-from-1x), or [Upgrading from MySpammy](#upgrading-from-myspammy) if you set it up under its old name. [CHANGELOG.md](CHANGELOG.md) lists what has changed in each version.
+Coming from 2.x? Read [Updating to 3.0](#updating-to-30). For older installations see [Upgrading from 1.x](#upgrading-from-1x), or [Upgrading from MySpammy](#upgrading-from-myspammy) if you set it up under its old name. [CHANGELOG.md](CHANGELOG.md) lists what has changed in each version.
 
 ---
 
 ## Overview
 
-- **Platform:** Mac, run once a day by macOS Shortcuts, or whenever you like
+- **Platform:** Mac, run once a day by macOS Shortcuts, as soon as junk arrives if you switch that on, or whenever you like
 - **Mail:** Gmail and iCloud Mail, one account of each, with app passwords kept in the Mac's Keychain
 - **Control panel:** a page in your browser, served only to your own Mac, for rules, settings and running it by hand
 - **Matching:** your own rules, after an automatic check for sender domains that don't exist
 - **Deletion:** rules only ever move mail to Trash; permanent deletion is only for nonexistent sender domains, and only if you switch it on
 - **Report:** a digest email of what was deleted and what's still there
 - **Dependencies:** none: Python 3.9 standard library
-- **Version:** 2.0.7
+- **Version:** 3.0.0
+
+## Email support
+
+Open **Settings → Questions, Problems, Suggestions? → Contact support** or choose **Report it** beside a problem on Home. Enter your name, contact email, Message Type and up to 2,000 characters of details. Keep private mail and passwords out of the description. The subject contains only the app name and message type. Details stay in the email body.
+
+Choose **Create Email** to open the draft for cyberadvisor@icloud.com directly in your mail app. Diagnostics include app and macOS versions, automatic sweeping status, Gmail and iCloud monitoring modes, the last successful sweep time in UTC and general issue descriptions. They exclude raw logs, mail, account addresses, passwords and rule contents. The contact information and details you enter are included. Review any attachments for private information too.
+
+Review the draft in your mail app. You decide whether to edit it, attach files and send. If no draft appears, check your default mail app or write to cyberadvisor@icloud.com directly. The panel keeps draft fields in memory until you reload or close the page. Your mail app may save the draft.
+
+The draft shows “Not recorded” until the first successful sweep with this feature.
 
 ---
 
@@ -33,17 +43,17 @@ My Spam Sieve cuts that job down. Confirmed spam is deleted automatically, so th
 
 `daily.py` runs once a day. For each account that's switched on, it reads every message in Gmail Spam or iCloud Junk:
 
-1. **Spam Domain check.** It looks up the sender's domain in DNS. If DNS answers that the domain does not exist, the message is deleted and no rules are checked. See [The Spam Domain check](#the-spam-domain-check).
+1. **Spam Domain check.** It looks up the sender's domain in DNS. Mail from a dotless domain goes to Trash. A confirmed nonexistent domain uses your deletion setting. Both checks take precedence over rules. See [The Spam Domain check](#the-spam-domain-check).
 2. **Your rules.** Otherwise your rules are checked in order, and the first one that matches moves the message to Trash. See [Rules](#rules).
 3. **Recording.** Each deletion is recorded only after the mail server confirms it.
 
-It then emails you the digest. The digest is a step of its own, so it's sent even if the sweep failed, and says what went wrong.
+It then checks whether a digest is due. If the sweep failed, it still attempts delivery and reports what went wrong.
 
 ## Safety
 
 - **Rules only move mail to Trash**, so a rule that's too broad can be undone. Gmail and iCloud empty Trash after about 30 days.
 - **Permanent deletion** is only for senders whose domain doesn't exist, and is off until you switch it on.
-- The Spam Domain check only deletes when DNS explicitly answers "this domain does not exist" while DNS is known to be working. A failed or inconclusive lookup, or a malformed sender address, never causes a deletion by itself.
+- A domain without a dot always goes to Trash. Permanent deletion requires DNS to explicitly answer "this domain does not exist" while DNS is known to be working. A failed or inconclusive lookup, or a malformed sender address, never causes a deletion by itself.
 - **In iCloud**, a message leaves Junk only after its copy in Trash has been read back and compared.
 - A rule with any mistake in it is skipped and reported. It never stops the other rules.
 - Any true/false setting with an invalid value is treated as off, the safer choice.
@@ -68,6 +78,8 @@ cd ~/Documents/Projects/MySpamSieve && python3 panel.py
 - While a sweep runs, the lists of messages are hidden. They come back with the final results, once what's left has been read.
 - **Deleted since the last digest** counts what each rule caught, and lists the messages of rules whose **List each message** switch is on, as the digest does. What you moved with **Trash it** is always listed. Mail from nonexistent domains is only counted.
 - **Still in Spam and Junk** lists what's left. **Trash it** moves one message to Trash. **Make a rule** starts a rule from that message. If a message is real, move it to your Inbox in your mail app.
+- **Monitoring** shows each account’s mode and last successful check. A check more than a minute past its expected time is overdue. Check your connection, then Settings. A quiet mailbox can still be healthy.
+- **Monthly summary** shows how many messages were handled on first examination. Later removals appear in the action totals without changing the original workload. The daily average uses days with recorded checks. Incomplete periods are marked. This measures work saved, not classification accuracy. The current month and previous 12 months stay on your Mac. The rate uses confirmed actions on the first check divided by newly examined messages. IDs already checked by 2.2 are excluded from this denominator when their history is available.
 - **Problems** shows anything that went wrong, and what to do about it.
 
 ### Rules
@@ -80,10 +92,12 @@ Rules are used in the order shown, on both accounts. The first one that matches 
 - **How to match:** capitals never matter.
   - **contains:** the words appear anywhere.
   - **is exactly:** the whole field is exactly that.
-  - **is the address:** the email address is exactly that, whatever name comes with it.
+  - **is the address:** on From and To, compare actual addresses, including multiple recipients. Ignore display names and comments. An ambiguous address skips the affected rule.
   - **matches pattern:** a regular expression (Python's kind), found anywhere in the field.
-- **Try it** shows which messages now in Spam and Junk the rule would catch. Nothing is deleted.
-- **List each message:** on, Home and the digest show the sender and subject of everything the rule catches. Off, they show only a count. Saving the change updates Home straight away, for mail already caught too.
+- **Try it** tests the newest 200 remaining messages per account. It shows how many were tested, omitted, matched, excluded by exceptions or could not be evaluated. It never changes mail. Sweeps have no such limit.
+- **Subjects** appear without emoji or invisible control characters. Conditions and exceptions also check the original subject. The original message stays intact.
+- **Last 30 days** counts confirmed catches alongside the lifetime total and last catch. Incomplete history is labeled. Each rule gets a permanent ID. Renaming keeps its history and creating a new rule starts a fresh count. Leave IDs unchanged when editing settings by hand.
+- **List each message:** on, Home and the digest show the sender and subject of everything the rule catches. Off, they show only a count. Saving the change updates Home for outstanding entries linked to that rule. Older entries without a reliable ID stay count-only.
 - **Total caught** and **Last** show how many messages the rule has caught, counted from the first sweep with 2.0, and the date of the latest.
 
 From, To and Subject are checked as you see them as well as in their original form, so a subject split over two lines or padded with odd spaces is still caught. A rule whose pattern takes too long to check is left out for the rest of that run and reported.
@@ -157,7 +171,7 @@ Tips for writing your own:
 
 ### The Spam Domain check
 
-Before any rule is checked, `sweep.py` looks up the sender's domain in DNS (see `domain_check.py`). If the domain **does not exist** (DNS answers "no such domain", NXDOMAIN), or has no dot in it and so can't be a real domain, the message is deleted, as `Spam Domain`, and no rules are checked for it. It exists because a From address at a domain that doesn't exist is close to certain evidence of spam: no real sender uses one. Testing showed it catches most made-up-domain spam that regex rules struggle with.
+Before ordinary rules run, a well-formed domain with no dot sends the message to Trash. For dotted domains, only a confirmed negative DNS answer with a working resolver can trigger the domain action. Ordinary rules still run on an inconclusive result. Automatic sweeping retries unresolved DNS at the next check.
 
 **What gets looked up.** The check reduces the sender's domain to the registrable domain: normally the last two labels (`mail.spam.xyz` becomes `spam.xyz`). For common two-part country suffixes (`co.uk`, `org.uk`, `com.au`, `net.au`, `co.nz` and a few others listed in `MULTI_PART_SUFFIXES` in `domain_check.py`) it keeps three, so `mail.example.co.uk` is checked as `example.co.uk`. The list is short and kept by hand. A suffix that isn't on it is harmless: for a sender at `mail.alibaba.com.cn` the check looks up `com.cn`, which exists, so the sender is never flagged; a made-up domain under that suffix just isn't caught. Add the suffix to `MULTI_PART_SUFFIXES` if you want it to be.
 
@@ -178,7 +192,7 @@ Results are cached for one `sweep.py` run, so a domain shared by many spam messa
 ```
 
 - `false` (the default): matches move to **Trash** (recoverable for 30 days), so if the check ever catches a real sender, the message can still be recovered.
-- `true`: matches are **permanently deleted** at once, with no recovery.
+- `true` allows irreversible removal only for confirmed nonexistent dotted domains. Turning it off prevents further permanent operations in the current run. Turning it on takes effect next run. A command already sent cannot be recalled.
 
 **History.** The check first used RDAP (the structured replacement for WHOIS), but that needed a slow web request per domain and was rate-limited, so real spam was sometimes missed. Comparing DNS with RDAP across 50 real spam messages showed no disagreements, so it moved to DNS: standard library only, no rate limits, and much faster.
 
@@ -186,18 +200,31 @@ Results are cached for one `sweep.py` run, so a domain shared by many spam messa
 
 - **Gmail Spam** and **iCloud Junk:** the address, the app password and an on/off switch for each. **Save and test sign-in** saves them only if the sign-in works.
 - **Deleting:** whether mail from nonexistent domains is deleted permanently or moved to Trash.
-- **Digest:** where it's sent. It goes from your Gmail account if you have one, otherwise from iCloud.
+- **Automatic sweeping:** whether your mail is swept as soon as junk arrives, and how the connection to each account is. See [Automatic sweeping](#automatic-sweeping).
+- **Digest** accepts one recipient. Only enabled accounts send, starting with Gmail and trying iCloud if sign-in or connection fails before sending. If neither is available or the address is invalid, Home warns you and unreported activity is kept.
+
+### Automatic sweeping
+
+Switched on in **Settings**, a small program in the background sweeps your mail as soon as junk arrives, usually within a minute. It's off until you switch it on. The daily run still checks everything. Switching automatic sweeping off cancels waiting work and lets an active sweep finish.
+
+- **How it knows:** it keeps one connection open to Gmail Spam and one to iCloud Junk, and the mail server says when something arrives. These connections can't read or change mail. The sweep that follows does that, as any other sweep does.
+- **What it checks:** only mail it hasn't checked before. The daily run, **Sweep now** and opening the control panel check everything again. `seen.json` holds the numbers of the messages already checked, and nothing from the messages themselves.
+- **When real-time notifications are unavailable**, only the affected account switches to 15-minute checks. It tries real-time monitoring again at each check. A rejected password needs attention in Settings. No extra Shortcut is needed.
+- **Timing** groups arrivals for five seconds and spaces automatic starts by at least 30 seconds. A full sweep on opening covers the initial check. A follow-up handles arrivals missed during that run.
+- **If a connection drops,** it's opened again, and anything that arrived meanwhile is swept. Each connection is also renewed about every 10 minutes, which catches anything the server didn't mention. If one can't be opened for about half an hour, the digest and **Problems** say so. **Settings** shows how each connection is.
+- **When the Mac is asleep, off or logged out,** nothing is swept. It catches up within a few minutes of the Mac waking. After a restart or logging out, the next daily run or opening the control panel starts it again.
+- **If it has stopped,** **Home** says so, and the next digest does too. In **Settings**, choose **Start again**.
+- **After an update** it restarts itself with the new version.
+
+In `config.json` the setting is `sweep_automatically`, `true` or `false`. Anything else counts as off, and is reported.
 
 ### The digest
 
-The email lists, in this order:
+Daily delivery is the default. In `config.json`, only the boolean `"attention_only": true` enables reduced delivery. Missing or invalid values retain daily delivery. In Settings, **Only when attention is required** limits scheduled mail to new messages, problems or a confirmation after seven quiet calendar days. Any successful digest, including a manual one, restarts that interval. Manual delivery remains available. Skipping or failing delivery leaves accumulated activity for the next successful send.
 
-- **Errors since last digest:** everything that went wrong, and whether a daily run was missed.
-- **Remaining:** what's still in Spam and Junk. At most 200 for each account, the newest, are listed. iCloud messages are marked; the others are Gmail.
-- **Rule Trashed:** each message caught by a rule whose **List each message** switch is on.
-- **Rule Trashed, count only:** how many each of the other rules caught.
-- **Trashed by you:** what you moved with **Trash it**, if anything.
-- **DNS Trashed** or **DNS Deleted:** the number of messages from nonexistent domains.
+The digest puts problems and unconfirmed actions first. It lists up to 200 newly reported messages per account and summarizes previously reported messages by account. Only successful delivery marks listed messages as reported. Items left out remain eligible for a later digest. Home still shows the newest remaining mail.
+
+Next come confirmed automatic removals, manual Trash actions and monitoring status. Empty categories are omitted. The domain check reports counts only. New domain action records omit sender and subject. Existing entries clear after successful delivery as before. Use **List each message** to see details for individual rules.
 
 ### Checking what it would do
 
@@ -213,9 +240,23 @@ python3 debug_spam.py 42    # only message 42, with how it's built
 Problems are shown on **Home** and in the next digest, in plain words, with what to do.
 
 - **No digest arrived:** open the control panel. If **Last daily run** in **Settings** is old, the Shortcut didn't run: the Mac was off, asleep or logged out, or the automation needs checking (see [INSTALL.md](INSTALL.md), step 6).
+- **Automatic sweeping has stopped:** it's normal after the Mac restarts or you log out. Open the control panel, which starts it again, or wait for the daily run. If it stops at other times, report it.
+- **New mail isn't being noticed:** the connection to that account can't be opened. The message says why, and it keeps trying. If the app password was refused, save a new one in **Settings**.
 - **An app password was refused:** make a new one and save it in **Settings**. Changing your main Google or Apple password cancels app passwords.
 - **The control panel says it has stopped:** that's normal a few minutes after its page is closed. Open it again with its Shortcut.
 - **Terminal says "Operation not permitted":** the Mac isn't letting Terminal open that folder. Keep My Spam Sieve in your Projects folder, not in Downloads.
+
+---
+
+## Updating to 3.0
+
+The update adds monitoring fallback, safer removal and recovery, digest preferences, subject cleanup and local statistics. Before updating, pause the daily automation, switch off automatic sweeping, wait for work to finish and keep a private copy of your installation and settings. Closing the panel alone does not stop monitoring. Follow [Updating](INSTALL.md#updating) for the code update.
+
+Before processing mail or saving changes, the app keeps an upgrade copy in `before-3.0/`. A sweep or settings save gives rules permanent IDs. Existing mail is rechecked once under the new matching logic. Review the deletion setting before running a sweep. Previously untracked remaining mail is considered new. Review your accounts and restore your preferred automation settings after checking the update.
+
+**Recovery.** An unreadable activity file is preserved in a dated `damaged-state-` folder. Remaining messages can appear again if reporting history is unavailable. A valid settings save refreshes the spare copy. Restore from the panel if needed. Each damaged settings file is kept separately as `config.broken-*.json`. Recovery always disables permanent deletion. Re-enable it only after checking the restored settings. Keep all local copies private.
+
+**Returning to the previous version.** Pause automation and preserve the entire current installation first. Use a separate folder with the matching earlier code and its saved settings and state. Compare the saved logs with activity since upgrading before resuming. Old logs can repeat reports and restoring files cannot undo changes to mail. Never run both copies against the same folders.
 
 ---
 
@@ -247,7 +288,7 @@ Your rules, settings and existing Shortcuts keep working. Three things behave di
 
 2. Make the control panel's Shortcut ([INSTALL.md](INSTALL.md), step 3) and run it.
 3. In the control panel, choose **Settings**. Under **Gmail Spam**, leave the app password empty and choose **Save and test sign-in**. This copies the password from `credentials.json` to the Keychain.
-4. Choose **Delete credentials.json** when it's offered.
+4. The panel verifies the original address with its Keychain password before offering **Delete credentials.json**. Confirm only when ready. If verification fails, keep the file and verify the original Gmail account.
 5. If you want iCloud too, add it under **iCloud Junk** ([INSTALL.md](INSTALL.md), step 4).
 6. On **Home**, choose **Sweep now**, then **Send digest now**, and check that both are as you expect.
 7. In **Shortcuts**, open **Spam Sweep** and replace what's in its Run Shell Script box with:
@@ -308,7 +349,7 @@ Version 1.1.0 renamed MySpammy (Gmail Spam Cleaner) to My Spam Sieve.
 
 ### If something looks wrong
 
-- **No digest the next day:** step 3 was missed or has a typo. Open both Shortcuts and check the folder name.
+- **No digest the next day:** check attention-only delivery, the recipient and enabled accounts before checking the automation. Open both Shortcuts and check the folder name.
 - **Fewer working rules than you expect:** `debug_spam.py` names each skipped rule and why. Fix them in the control panel (see [Rules](#rules)).
 - **"Spam Domain check is off" in `errors.log`:** see [The Spam Domain check](#the-spam-domain-check), "When DNS isn't working".
 
@@ -317,7 +358,7 @@ Version 1.1.0 renamed MySpammy (Gmail Spam Cleaner) to My Spam Sieve.
 ## Development
 
 ```bash
-PYTHONPYCACHEPREFIX=/tmp/myspamsieve-pycache python3 -B -m unittest discover -q -s tests -t .
+sandbox=$(mktemp -d) && HOME="$sandbox" TMPDIR="$sandbox" PYTHONPYCACHEPREFIX="$sandbox/cache" python3 -B -m unittest discover -q -s tests -t .
 ```
 
 Standard library only. Runs on Python 3.9 or later (the Command Line Tools version). The tests use pretend mail servers, a pretend Keychain and pretend DNS, on a copy in a temporary folder, and can't connect to anything outside your Mac. One compares the sweep with the real 1.1.6, and is skipped if that tag isn't in your copy's git history.
@@ -326,7 +367,9 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 
 | File | Purpose |
 |---|---|
-| `daily.py` | The daily run: the sweep, then the digest |
+| `daily.py` | Daily sweep and digest delivery decision |
+| `activity.py` | Monthly totals and rolling rule history in local state |
+| `sweeper.py` | Automatic sweeping: runs the sweep as soon as junk arrives |
 | `sweep.py` | Cleans Spam and Junk: the Spam Domain check first, then your rules |
 | `digest.py` | Sends the digest |
 | `panel.py`, `web/` | The control panel |
@@ -338,7 +381,7 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 | `common.py` | Shared code: settings, message parsing, logs |
 | `tests/` | The tests |
 | `config.json` | Your rules and settings (made by the control panel; never share or commit it) |
-| `log.jsonl`, `state.json` | Deletions since the last digest, and when things last ran (managed automatically) |
+| `log.jsonl`, `state.json`, `seen.json`, `sweeper.json` | Deletions since the last digest, check times, activity counts, reported and checked message IDs, and how automatic sweeping is going (managed automatically) |
 | `errors.log`, `run.log` | Problems in plain words, and what the latest runs printed (managed automatically) |
 
 ---

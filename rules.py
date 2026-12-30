@@ -18,9 +18,10 @@ case-sensitive. A match always moves the message to Trash: 1.x's
 "list_in_digest": true lists the sender and subject of each message the rule
 caught in the digest; false gives only a count.
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Match parsed addresses and clean subjects, and distinguish rule exceptions.
   - v2.0.0 (2026-12-17): New file. Rule checking moved here from common.py. Added several
     conditions, exceptions and plain matches. Rules only use Trash. A rule
     that takes too long on one message is dropped for that run.
@@ -31,7 +32,28 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from common import one_line
+from common import clean_subject, one_line
+from email.headerregistry import HeaderRegistry
+
+
+class Ambiguous(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Address:
+    target: str
+
+    def search(self, text):
+        if not text:
+            return False
+        try:
+            header = HeaderRegistry()("To", re.sub(r"\r?\n[ \t]+", " ", text))
+            if header.defects or not header.addresses or any(not a.domain or not a.username for a in header.addresses):
+                raise Ambiguous()
+            return any(a.addr_spec.casefold() == self.target for a in header.addresses)
+        except Exception as error:
+            raise Ambiguous() from error
 
 FIELDS = ("subject", "from", "to", "body")
 KINDS = ("regex", "contains", "is", "address")
@@ -43,6 +65,7 @@ class Rule:
     name: str
     conditions: tuple  # of (field, compiled pattern)
     exceptions: tuple
+    rule_id: str = ""
 
 
 class Mistake(Exception):
@@ -65,6 +88,8 @@ def _condition(item, what: str) -> tuple:
         pattern = plain
     elif kind == "is":
         pattern = rf"\A\s*{plain}\s*\Z"
+    elif kind == "address" and item["field"] in ("from", "to"):
+        return item["field"], Address(pattern.strip().casefold())
     elif kind == "address":
         # Not part of a longer address, nor one shown as somebody's name.
         after = r"(?![^<]*<)" if item["field"] == "from" else ""
@@ -89,7 +114,7 @@ def compile_rule(rule: dict) -> Rule:
     if not isinstance(exceptions, list):
         raise Mistake('"except" must be a list')
     return Rule(str(rule.get("name", "")), tuple(conditions),
-                tuple(_condition(c, f"exception {n}") for n, c in enumerate(exceptions, 1)))
+                tuple(_condition(c, f"exception {n}") for n, c in enumerate(exceptions, 1)), rule.get("id", ""))
 
 
 def compile_rules(items: list) -> tuple[list[Rule], list[str]]:
@@ -136,14 +161,30 @@ class _Slow(Exception):
     pass
 
 
-def matches(rule: Rule, fields: dict) -> bool:
+def evaluate(rule: Rule, fields: dict) -> str:
+    if fields.get("unreadable"):
+        return "unknown"
+
     def hit(condition):
         field, pattern = condition
         text = fields.get(field) or ""
         # Long headers arrive split over lines, and spammers add odd spaces and
         # hidden characters, so look at the header as it's shown as well.
+        if isinstance(pattern, Address):
+            return pattern.search(text)
+        if field == "subject":
+            return pattern.search(text) or pattern.search(clean_subject(text)) or pattern.search(one_line(text))
         return pattern.search(text) or (field != "body" and pattern.search(one_line(text)))
-    return all(hit(c) for c in rule.conditions) and not any(hit(c) for c in rule.exceptions)
+    try:
+        if not all(hit(c) for c in rule.conditions):
+            return "miss"
+        return "excluded" if any(hit(c) for c in rule.exceptions) else "matched"
+    except Ambiguous:
+        return "unknown"
+
+
+def matches(rule: Rule, fields: dict) -> bool:
+    return evaluate(rule, fields) == "matched"
 
 
 def first_match(fields: dict, ready: list[Rule], too_slow: Optional[Callable[[Rule], None]] = None) -> Optional[Rule]:

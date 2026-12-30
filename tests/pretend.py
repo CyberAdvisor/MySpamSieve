@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import select
 import shutil
 import socketserver
 import sys
@@ -65,7 +66,8 @@ class MailServer(socketserver.ThreadingTCPServer):
         self.kind, self.log, self.fault, self.always = kind, [], None, False
         self.password = PASSWORDS["me@gmail.example" if kind == "gmail" else "me@icloud.example"]
         self.login, self.refusal = None, "[AUTHENTICATIONFAILED] bad login"
-        self.validity, self.next, self.able = 7, 100, b" UIDPLUS" if kind == "icloud" else b" UIDPLUS MOVE X-GM-EXT-1"
+        self.validity, self.next, self.able = 7, 100, b" UIDPLUS IDLE" if kind == "icloud" else b" UIDPLUS IDLE MOVE X-GM-EXT-1"
+        self.waiting, self.mute, self.hang_up = 0, False, 0  # connections in IDLE; says nothing in it; a new number drops them
         self.says_copyuid, self.spoil, self.lose_copies, self.chatty = True, None, False, True
         self.spam, self.trash = ("[Gmail]/Spam", "[Gmail]/Trash") if kind == "gmail" else ("Junk", "Deleted Messages")
         self.marks = {"INBOX": "", self.spam: "\\Junk" if kind == "gmail" else "", self.trash: "\\Trash"}
@@ -120,6 +122,25 @@ class _Handler(socketserver.StreamRequestHandler):
                 if name == "LOGOUT":
                     return
 
+    def idle(self):
+        s, there = self.server, {m.uid for m in self.server.folders[self.box]}
+        self.send(b"+ idling")
+        s.waiting, dropped = s.waiting + 1, s.hang_up
+        try:
+            while not select.select([self.connection], [], [], 0.02)[0]:
+                if s.hang_up != dropped:
+                    raise OSError("dropped")
+                now = {m.uid for m in s.folders[self.box]}
+                if now != there and not s.mute:
+                    self.send(b"* OK Still here")
+                    for _ in there - now:
+                        self.send(b"* 1 EXPUNGE")
+                    self.send(b"* %d EXISTS" % len(now))
+                    there = now
+            return "OK done" if self.rfile.readline().strip() == b"DONE" else "BAD"
+        finally:
+            s.waiting -= 1
+
     def expunge(self, only=None):
         s = self.server
         s.folders[self.box] = [m for m in s.folders[self.box] if "\\Deleted" not in m.flags or (only and m.uid != only)]
@@ -140,12 +161,16 @@ class _Handler(socketserver.StreamRequestHandler):
                 return "NO no such folder"
             self.box, self.look = w[1], name == "EXAMINE"
             out += [b"* %d EXISTS" % len(s.folders[self.box]), b"* OK [UIDVALIDITY %d] ok" % s.validity]
+        elif name == "IDLE":
+            return self.idle()
         elif name in ("CLOSE", "EXPUNGE"):
             if not self.look:
                 self.expunge()
         elif name == "UID":
             what, box = w[1].upper(), s.folders[self.box]
             if what == "SEARCH":
+                if w[2] == "UID":
+                    box = [m for m in box if str(m.uid) == w[3]]
                 if box or s.kind == "gmail":  # iCloud sends nothing at all when nothing is found
                     out.append(b"* SEARCH" + b"".join(b" %d" % m.uid for m in box))
                 return
@@ -172,6 +197,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 if what == "STORE" and "X-GM-LABELS" in w[3]:
                     if s.kind != "gmail":
                         return "BAD unknown"
+                    out.append(b"* %d FETCH (UID %d X-GM-LABELS (\\Trash))" % (box.index(m) + 1, m.uid))
                     if w[3][0] == "-":
                         box.remove(m)
                         s.add(s.trash, m.raw, m.flags)
@@ -179,6 +205,8 @@ class _Handler(socketserver.StreamRequestHandler):
                     marks = set(w[4].strip("()").split())
                     m.flags = m.flags | marks if w[3][0] == "+" else m.flags - marks
                 elif what == "EXPUNGE":
+                    if "\\Deleted" in m.flags:
+                        out.append(b"* %d EXPUNGE" % (box.index(m) + 1))
                     self.expunge(m.uid)
         elif name not in ("LOGOUT", "NOOP"):
             return "BAD unknown"
@@ -186,6 +214,10 @@ class _Handler(socketserver.StreamRequestHandler):
 
 class Plain(mailbox_io.Guarded, imaplib.IMAP4):
     """The program's own guarded connection, without encryption."""
+
+
+class WaitingPlain(mailbox_io.Patient, Plain):
+    pass
 
 
 class Post:
@@ -232,7 +264,7 @@ class Case(unittest.TestCase):
         domain_check._domain_status_cache.clear()
         domain_check._dns_state.update(off_reason=None, inconclusive_in_a_row=0)
         for target, name, value in (
-                (mailbox_io, "connect", lambda kind: Plain("127.0.0.1", self.servers[kind].server_address[1])),
+                (mailbox_io, "connect", lambda kind, waiting=False: (WaitingPlain if waiting else Plain)("127.0.0.1", self.servers[kind].server_address[1])),
                 (mailbox_io, "TRASH_WAITS", (0, 0.01)),
                 (keychain, "read", lambda address: self.saved.get(address)),
                 (digest, "connect", self.post.connect),

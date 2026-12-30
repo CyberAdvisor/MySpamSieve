@@ -5,12 +5,18 @@ log.jsonl
 config.json
 config.*.json
 state.json
+seen.json
+sweeper.json
 panel.json
 *.lock
 .new-*.tmp
 __pycache__/
 
-# Claude's notes and other local-only files (see ../CLAUDE.md)
+before-3.0/
+damaged-state-*/
+.migration-*/
+
+# Local development files
 CLAUDE.md
 CLAUDE.local.md
 CLAUDE_CONTEXT.md

@@ -11,12 +11,18 @@ iCloud: there's no "move". The message is marked as read, so that its copy will
 be too, and copied to Trash. The copy is read back and compared, and only then
 is that one message removed from Junk.
 
+A third kind of connection only waits to be told that mail has arrived, for
+sweeper.py. It can't read a message, let alone change one.
+
 CLOSE is never sent: it would remove every message in the folder that any mail
 app had marked as deleted.
 
-Version: 2.0.7
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Handle early IDLE notifications and verify message changes.
+  - v2.2.0 (2026-12-29): Can wait for mail to arrive (IDLE). A refused password has an error
+    of its own.
   - v2.0.7 (2026-12-22): iCloud mail is marked as read when it's moved to Trash.
   - v2.0.0 (2026-12-17): New file. Finding Spam and deleting from Gmail moved here from
     common.py. Added iCloud. The folder is no longer closed with CLOSE, which
@@ -32,7 +38,7 @@ import time
 from typing import Optional
 
 import accounts
-from accounts import LABELS, PASSWORD_PAGES, Account
+from accounts import PASSWORD_PAGES, Account
 from common import UserFacingError
 
 HOSTS = {"gmail": "imap.gmail.com", "icloud": "imap.mail.me.com"}
@@ -40,16 +46,30 @@ TIMEOUT = 60
 WHOLE = "(UID BODY.PEEK[])"  # PEEK: reading doesn't mark mail as read
 DELETED = "(\\Deleted)"
 SEEN = "(\\Seen)"
+WAIT_STEP = 10  # seconds between looks at whether to stop waiting
 TRASH_WAITS = (0, 1, 3)  # seconds before each look for a copy in Trash
 # The special-use mark, then the usual name, of each folder. iCloud doesn't mark Junk.
 ROLES = {"spam": ("\\junk", {"gmail": "[Gmail]/Spam", "icloud": "Junk"}),
          "trash": ("\\trash", {"gmail": "[Gmail]/Trash", "icloud": "Deleted Messages"})}
 
+imaplib.Commands.setdefault("IDLE", ("SELECTED",))  # Python only knows it from 3.14
 imaplib._MAXLINE = 10_000_000  # search replies and header lines can be long
 
 
 class NotAllowed(Exception):
     """A fault in this program: it tried to send a command it mustn't."""
+
+
+class IdleRejected(UserFacingError):
+    """The folder can be checked but its server will not wait for arrivals."""
+
+
+class Unconfirmed(UserFacingError):
+    """Do not count this change or blindly repeat it."""
+
+
+class SignInRefused(UserFacingError):
+    """The name or app password was turned down."""
 
 
 class CannotDelete(UserFacingError):
@@ -62,22 +82,25 @@ class Gone(Exception):
 
 class Guarded:
     """Goes in front of imaplib's classes, whose commands all pass this way."""
-    kind, may_delete, spam, trash = "", False, None, None
+    kind, may_delete, waiting, spam, trash = "", False, False, None, None
 
     def _fine(self, name: str, arguments: tuple) -> bool:
         if name in ("CAPABILITY", "LOGIN", "LOGOUT", "LIST", "EXAMINE"):
             return True
+        if name == "IDLE":
+            return self.waiting and not arguments
         if name == "SELECT":
             return self.may_delete and self.spam is not None and arguments == (quote(self.spam),)
         if name != "UID":
             return False
         what, rest = str(arguments[0]).upper(), tuple(arguments[2:])
         if what == "SEARCH":
-            return tuple(arguments[1:]) == ("ALL",)
+            return tuple(arguments[1:]) == ("ALL",) or (
+                len(arguments) == 3 and arguments[1] == "UID" and bool(re.fullmatch(r"[1-9]\d*", str(arguments[2]))))
         if not re.fullmatch(r"[1-9]\d*", str(arguments[1])):
             return False  # one message at a time
         if what == "FETCH":
-            return rest == (WHOLE,)
+            return not self.waiting and rest == (WHOLE,)
         if not self.may_delete:
             return False
         if what == "COPY":
@@ -96,12 +119,56 @@ class Guarded:
         return super()._command(name, *arguments)
 
 
+class Patient:
+    """Goes in front of Guarded, on a connection that waits. Python's own way of
+    reading can't carry on after running out of time, so this reads for itself."""
+    waiting, _unread = True, b""
+
+    def _more(self) -> None:
+        data = self.sock.recv(65536)
+        if not data:
+            raise imaplib.IMAP4.abort("the connection was closed")
+        self._unread += data
+
+    def _take(self, size: int) -> bytes:
+        taken, self._unread = self._unread[:size], self._unread[size:]
+        return taken
+
+    def read(self, size):
+        while len(self._unread) < size:
+            self._more()
+        return self._take(size)
+
+    def readline(self):
+        while b"\n" not in self._unread:
+            if len(self._unread) > imaplib._MAXLINE:
+                raise imaplib.IMAP4.error("it sent a line that's too long")
+            self._more()
+        return self._take(self._unread.index(b"\n") + 1)
+
+    def line_within(self, seconds: float) -> Optional[bytes]:
+        """The next line, or None if there isn't one in time."""
+        if b"\n" not in self._unread:
+            self.sock.settimeout(seconds)
+            try:
+                self._more()
+            except socket.timeout:
+                return None
+            finally:
+                self.sock.settimeout(TIMEOUT)
+        return self.readline() if b"\n" in self._unread else None
+
+
 class Connection(Guarded, imaplib.IMAP4_SSL):
     pass
 
 
-def connect(kind: str):
-    return Connection(HOSTS[kind], 993, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
+class WaitingConnection(Patient, Connection):
+    pass
+
+
+def connect(kind: str, waiting: bool = False):
+    return (WaitingConnection if waiting else Connection)(HOSTS[kind], 993, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
 
 
 def explain(error: Exception, account: Account) -> UserFacingError:
@@ -119,8 +186,8 @@ def explain(error: Exception, account: Account) -> UserFacingError:
                            "tries again.")
 
 
-def refused(account: Account) -> UserFacingError:
-    return UserFacingError(
+def refused(account: Account) -> SignInRefused:
+    return SignInRefused(
         f"{account.label} refused the app password for {account.address}, so {account.folder} wasn't cleaned. This happens "
         f"if you change your main password or remove the app password. Make a new one at {PASSWORD_PAGES[account.kind]}, then "
         "paste it in the control panel's Settings.")
@@ -234,15 +301,85 @@ class Mailbox:
     def mark(self, uid: int, raw: bytes) -> str:
         """Says exactly which message this is: the account, the folder's
         numbering, the number in it, and what the message holds."""
-        return f"{self.account.kind}-{self.validity}-{uid}-{hashlib.sha256(raw).hexdigest()[:32]}"
+        scope = "\0".join((self.account.address, self.spam)).encode()
+        fingerprint = hashlib.sha256(scope + b"\0" + raw).hexdigest()[:32]
+        return f"{self.account.kind}-{self.validity}-{uid}-{fingerprint}"
+
+    def wait_for_mail(self, count: int, seconds: float, stop, ready=None) -> bool:
+        """Wait until the folder, holding `count` messages, gets another. Returns
+        False if time runs out, or stop() says so."""
+        if "IDLE" not in self.able:
+            raise IdleRejected(f"{self.account.label} isn't offering to say when mail arrives.")
+        # Forget old responses after SEARCH. A fresh UID comparison below
+        # covers arrivals announced outside the normal IDLE response loop.
+        pending = self.imap.response("EXISTS")[1]
+        tag = self.imap._command("IDLE")
+        came = bool(pending and pending[-1] and int(pending[-1]) > count)
+
+        def notice(line):
+            nonlocal came, count
+            news = re.match(rb"\* (\d+) (EXISTS|EXPUNGE)\b", line or b"", re.I)
+            if news and news.group(2).upper() == b"EXPUNGE":
+                count -= 1
+            elif news:
+                total = int(news.group(1))
+                came, count = came or total > count, total
+
+        while True:
+            line = self.imap._get_response()
+            if self.imap.tagged_commands[tag]:
+                raise IdleRejected("The server wouldn't wait for new mail.")
+            if line is None:
+                break
+            notice(line)
+        self.imap.response("EXISTS")
+        self.imap.response("EXPUNGE")
+        if ready:
+            ready()
+        # Both clocks: one stands still while the Mac sleeps, and the other can be put back.
+        until, ends = time.time() + seconds, time.monotonic() + seconds
+        while not came and time.time() < until and time.monotonic() < ends and not stop():
+            line = self.imap.line_within(min(WAIT_STEP, seconds))
+            if line and line.startswith(tag + b" "):
+                raise IdleRejected("The server ended real-time monitoring.")
+            if line and line.startswith(b"* BYE"):
+                raise imaplib.IMAP4.abort("connection dropped")
+            notice(line)
+        self.imap.send(b"DONE\r\n")
+        _ok(self.imap._command_complete("IDLE", tag), "stop waiting")
+        return came
 
     # ---- the only functions that change mail. Each raises unless the server
     # ---- confirmed every step, and the caller must not count it as deleted.
 
+    def change(self, uid, raw, permanent=False):
+        """Confirm the target immediately before mutation and its departure afterwards."""
+        if self.read(uid) != raw:
+            raise Gone()
+        try:
+            if permanent:
+                self.delete_forever(uid)
+            else:
+                self.to_trash(uid, raw)
+            try:
+                found = _ok(self.imap.uid("SEARCH", "UID", str(uid)), "confirm removal")
+            except imaplib.IMAP4.error as error:
+                raise Unconfirmed("Could not check the result.") from error
+            if any(found):
+                raise Unconfirmed("The target remains in its folder.")
+        except (imaplib.IMAP4.abort, EOFError, OSError, Unconfirmed) as error:
+            raise Unconfirmed(f"Unconfirmed action in {self.account.folder} on message {uid}. "
+                              "Check Spam or Junk and Trash before retrying.") from error
+
     def to_trash(self, uid: int, raw: bytes) -> None:
         if self.account.kind == "gmail":
             # Both must be confirmed: without the second, it would still be in Spam.
-            _ok(self.imap.uid("STORE", str(uid), "+X-GM-LABELS", "(\\Trash)"), "move a message to Trash")
+            response = _ok(self.imap.uid("STORE", str(uid), "+X-GM-LABELS", "(\\Trash)"), "move a message to Trash")
+            # An OK alone is also permitted for a UID that disappeared.
+            acknowledged = any(isinstance(line, bytes) and re.search(rb"\bUID %d\b" % uid, line)
+                               and b"\\trash" in line.lower() for line in response or [])
+            if not acknowledged:
+                raise Unconfirmed("No matching Trash label confirmation.")
             _ok(self.imap.uid("STORE", str(uid), "-X-GM-LABELS", "(\\Spam)"), "take a message out of Spam")
             return
         if not self.trash:
@@ -296,7 +433,10 @@ class Mailbox:
         any other message marked as deleted, so it's never used."""
         try:
             _ok(self.imap.uid("STORE", str(uid), "+FLAGS", DELETED), "mark a message as deleted")
+            self.imap.response("EXPUNGE")  # discard earlier unsolicited changes
             _ok(self.imap.uid("EXPUNGE", str(uid)), "remove a message")
+            if not any(self.imap.response("EXPUNGE")[1] or []):
+                raise Unconfirmed("Missing removal confirmation.")
         except imaplib.IMAP4.abort:
             raise  # the connection has gone; the next run starts again
         except imaplib.IMAP4.error:
@@ -321,7 +461,7 @@ def _sign_in(imap, account: Account, login: str, password: str) -> bool:
 
 
 @contextlib.contextmanager
-def opened(account: Account, may_delete: bool = False, password: str = ""):
+def opened(account: Account, may_delete: bool = False, password: str = "", waiting: bool = False):
     """Yields a Mailbox. Every mail failure comes out as a UserFacingError.
     Uses the saved app password unless given one to try."""
     password = password or accounts.password(account)
@@ -332,7 +472,7 @@ def opened(account: Account, may_delete: bool = False, password: str = ""):
     imap = None
     try:
         for login in logins:
-            imap = connect(account.kind)
+            imap = connect(account.kind, waiting)
             if _sign_in(imap, account, login, password):
                 break
             _hang_up(imap)

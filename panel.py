@@ -13,9 +13,15 @@ stops by itself a few minutes after the page is closed.
 Opening it runs sweep.py, as Sweep now and the daily run do. The only mail this program
 changes by itself is one message at a time, moved to Trash by Trash it.
 
-Version: 2.0.0
+Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-30): Prepare privacy-safe diagnostics for support drafts.
+  - v3.0.0 (2026-12-30): Show monitoring, statistics and preview coverage. Verify settings recovery and manual actions.
+  - v2.2.0 (2026-12-29): Settings has automatic sweeping, and opening the panel starts it
+    if it's on and had stopped. What's left is read again after an automatic
+    sweep. Trash it, Sweep now and Send digest now wait a moment for a sweep
+    that's running.
   - v2.0.6 (2026-12-17): Opening it starts a sweep, once each time.
   - v2.0.5 (2026-12-17): What a rule caught is listed only if the rule's own switch is on,
     as in the digest. Otherwise it's only counted.
@@ -33,6 +39,7 @@ import http.client
 import http.server
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -44,21 +51,22 @@ import traceback
 from collections import Counter
 from datetime import datetime, timezone
 
+import activity
 import accounts
 import common
 import daily
 import digest
 import keychain
 import mailbox_io
+import sweeper
 from accounts import KINDS, LABELS, Account
 from common import Busy, UserFacingError, changing_config, describe_failure, load_config, load_state, printable
-from rules import Mistake, compile_rule, listed_in_digest, matches
+from rules import Mistake, compile_rule, listed_in_digest, evaluate
 
 IDLE = 300            # seconds without a sign of the page before it stops; a hidden tab checks in once a minute
 BIGGEST = 200_000     # bytes in one request
 TRY_SECONDS = 10      # how long a rule being tried may take
 ABOUT_PATH = os.path.join(common.BASE_DIR, "panel.json")
-BROKEN_PATH = os.path.join(common.BASE_DIR, "config.broken.json")
 WEB = os.path.join(common.BASE_DIR, "web")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/panel.css": ("panel.css", "text/css; charset=utf-8"),
          "/panel.js": ("panel.js", "text/javascript; charset=utf-8")}
@@ -91,6 +99,7 @@ class Work:
         self.running, self.finished = None, None  # "sweep"/"digest"; {"n", "ok", "text"}
         self.settling = False  # a sweep has finished, but what it left hasn't been read yet
         self.count = 0
+        self.swept = None  # when the last sweep before the last reading was
 
     def read_mail(self) -> None:
         with self.lock:
@@ -102,17 +111,25 @@ class Work:
 
     def _read(self) -> None:
         while True:
+            swept = last_swept(load_state())
             try:
                 found, _ = accounts.load_accounts(load_config())
                 left = [digest.list_remaining(a) for a in found if a.enabled]
             except Exception:  # the state request reports an unreadable config
                 left = []
             with self.lock:
-                self.left, self.read_at = left, time.time()
+                self.left, self.read_at, self.swept = left, time.time(), swept
                 if not self.again:
                     self.reading = self.settling = False
                     return
                 self.again = False
+
+    def keep_up(self, swept) -> None:
+        """Read again if there's been a sweep this panel didn't start."""
+        with self.lock:
+            behind = self.read_at and self.swept != swept and not (self.running or self.reading or self.settling)
+        if behind:
+            self.read_mail()
 
     def find(self, mark) -> tuple:
         """The account and message with this mark on the page's list."""
@@ -142,7 +159,7 @@ class Work:
     def _run(self, what: str, opening: bool) -> None:
         ok, text = False, ""
         try:
-            done = subprocess.run([sys.executable, "-B", os.path.join(common.BASE_DIR, what + ".py")], stdin=subprocess.DEVNULL,
+            done = subprocess.run([sys.executable, "-B", os.path.join(common.BASE_DIR, what + ".py")] + ([] if opening else ["--wait"]), stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             ok, text = done.returncode == 0, outcome(what, done.returncode == 0, done.stdout)
             if opening and text == common.ALREADY_RUNNING:
@@ -178,6 +195,11 @@ work = Work()
 # ---------------------------------------------------------------------------
 # What the page shows
 # ---------------------------------------------------------------------------
+
+def last_swept(state: dict):
+    entry = state.get("sweep")
+    return entry.get("at") if isinstance(entry, dict) else None
+
 
 def _when(moment) -> "str | None":
     """A saved time, as words."""
@@ -226,7 +248,7 @@ def rule_view(item, number: int, config: dict) -> dict:
 def revision(config: dict) -> str:
     """Changes whenever the rules do, so a page showing older ones can't
     change the wrong rule. A sweep noting a rule's last catch doesn't count."""
-    rules = [{k: v for k, v in r.items() if k not in CAUGHT} if isinstance(r, dict) else r for r in config.get("rules", [])]
+    rules = [{k: v for k, v in r.items() if k not in CAUGHT and k != "id"} if isinstance(r, dict) else r for r in config.get("rules", [])]
     return hashlib.sha256(json.dumps(rules).encode()).hexdigest()[:16]
 
 
@@ -254,10 +276,10 @@ def _deleted(config: dict) -> list:
         why = TRASHED_BY_YOU if by_hand else f"Your rule: {rule}"
         total[why] += 1
         mail = groups.setdefault(why, [])
-        if not by_hand and rule not in listed:
+        if not by_hand and e.get("rule_id") not in listed:
             continue
         mail.append({
-            "from": printable(e.get("from")), "subject": printable(e.get("subject")) or "(no subject)",
+            "from": printable(e.get("from")), "subject": common.display_subject(e.get("subject")),
             "account": LABELS.get(e.get("account", "gmail"), "?"), "forever": forever})
     shown = [{"why": why, "count": total[why], "note": "", "mail": mail[::-1][:200]} for why, mail in groups.items()]
     if any(counts.values()):
@@ -271,15 +293,74 @@ def _left() -> dict:
         left, reading, at = work.left, work.reading, work.read_at
     shown = []
     for one in left:
-        mail = [{"id": x["mark"], "from": printable(x["from"]), "subject": printable(x["subject"]) or "(no subject)",
+        mail = [{"id": x["mark"], "from": printable(x["from"]), "subject": common.display_subject(x["subject"]),
                  "address": printable(common.email_address(x["from"]))} for x in one.get("mail", [])]
         shown.append({"folder": one["account"].folder, "label": one["account"].label, "total": one.get("total", 0), "mail": mail[::-1],
                       "problem": one.get("problem")})
     return {"reading": reading, "read": at is not None, "folders": shown}
 
 
+def _auto(config: dict, ran: dict, found: list) -> dict:
+    """How automatic sweeping is going, for each account that's on."""
+    on, wrong = sweeper.setting(config)
+    watched = sweeper.monitoring(config, found)
+    return {"on": on, "problem": wrong, "stopped": sweeper.stopped(config), "last": _ran(ran, "auto"), "watched": watched}
+
+
+def support_problem(text):
+    """Only fixed descriptions may leave the panel. Never interpolate a log line."""
+    for fragment, summary in (
+        ("move a message to Trash", "Trash move failed"),
+        ("Unconfirmed action", "Mail action could not be confirmed"),
+        ("app password", "Account sign-in problem"),
+        ("connection dropped", "Mail connection dropped"),
+        ("declined real-time", "Real-time monitoring unavailable"),
+        ("DNS", "Domain check problem"),
+        ("digest", "Digest problem"),
+        ("has no well-formed domain", "Malformed sender domain"),
+        ("The rule \"", "Rule problem"),
+        ("No working rules", "No working rules enabled"),
+    ):
+        if fragment.casefold() in text.casefold():
+            return summary
+    return "Other error or warning (details omitted)"
+
+
+def support_details(ran, auto, problems, shown):
+    # Build from known values only. Addresses, raw errors and mail stay local.
+    version = platform.mac_ver()[0]
+    mac = version if re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version) else "Unknown"
+    lines = [f"My Spam Sieve {common.PROJECT_VERSION}", f"macOS: {mac}",
+             "Automatic sweeping: " + ("On" if auto["on"] else "Off")]
+    modes = ("Real-time", "15-minute fallback", "Authentication failed", "Reconnecting",
+             "Connecting", "Stopped", "Off")
+    for kind in KINDS:
+        row = next((w for w in auto["watched"] if w["folder"] == accounts.FOLDERS[kind]), None)
+        mode = "Not configured"
+        if row:
+            mode = row["mode"] if row["mode"] in modes else "Unknown"
+            if row["overdue"]:
+                mode += " (overdue)"
+            if row["problem"]:
+                mode += " (monitoring issue)"
+        lines.append(f"{LABELS[kind]}: {mode}")
+    try:
+        last = datetime.fromisoformat(ran["successful_sweep"]["at"]).astimezone(timezone.utc)
+        when = last.strftime("%Y-%m-%d %H:%M UTC")
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        when = "Not recorded"
+    lines.append("Last successful sweep: " + when)
+    issues = [LABELS[a["kind"]] + " sweep failed" for a in shown if a["problem"]]
+    if ran.get("delivery_problem"):
+        issues.append("Digest delivery problem")
+    issues.extend(p["summary"] for p in problems)
+    lines.append("Recent issues: " + (", ".join(list(dict.fromkeys(issues))[:5]) or "None recorded"))
+    return "\n".join(lines)
+
+
 def state() -> dict:
     config, ran = load_config(), load_state()
+    work.keep_up(last_swept(ran))
     found, wrong = accounts.load_accounts(config)
     by_kind = {a.kind: a for a in found}
     given = config.get("accounts") if isinstance(config.get("accounts"), dict) else {}
@@ -294,14 +375,34 @@ def state() -> dict:
     recipient = config.get("digest_recipient")
     with work.lock:
         running, finished, settling = work.running, work.finished, work.settling
+    stats, recent, tracked = activity.overview(ran)
+    auto = _auto(config, ran, found)
+    problems = [_problem(x) for x in common.without_repeats(common.read_error_log())][-100:][::-1]
+    for problem in problems:
+        problem["summary"] = support_problem(problem["text"])
+    views = []
+    for n, item in enumerate(config.get("rules", []), 1):
+        view = rule_view(item, n, config)
+        key = item.get("id") if isinstance(item, dict) else None
+        view["id"] = key if isinstance(key, str) else None
+        view["recent"] = recent[key] if isinstance(key, str) else 0
+        views.append(view)
     return {
+        "month": stats, "trackedDays": tracked,
         "accounts": shown, "wrong": wrong,
-        "rules": [rule_view(r, n, config) for n, r in enumerate(config.get("rules", []), 1)], "revision": revision(config),
+        "delivery": ("No enabled account can send the digest. Enable an account in Settings. Unreported activity is kept."
+                     if found and not any(a.enabled for a in found) else
+                     "Set exactly one valid digest recipient in Settings. Unreported activity is kept."
+                     if found and not common.valid_recipient(recipient) else ran.get("delivery_problem")),
+        "rules": views, "revision": revision(config),
+        "attentionOnly": config.get("attention_only") is True,
         "recipient": recipient if isinstance(recipient, str) and recipient != "you@example.com" else "",
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
-        "missed": daily.missed_since(datetime.now(timezone.utc)), "problems": [_problem(x) for x in common.read_error_log()][-100:][::-1],
+        "missed": daily.missed_since(datetime.now(timezone.utc)), "auto": auto, "problems": problems,
+        "support": support_details(ran, auto, problems, shown),
         "deleted": _deleted(config), "left": _left(), "running": running, "finished": finished, "settling": settling,
-        "oldFile": os.path.exists(common.CREDENTIALS_PATH) and "gmail" in given}
+        "oldFile": bool(_verified_file and "gmail" in given and "gmail" in by_kind
+                        and legacy_identity(by_kind["gmail"].address) == _verified_file)}
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +470,7 @@ def save_rule(asked: dict) -> str:
             rules.append(made)
         else:
             if isinstance(rules[index], dict):
-                made.update({k: rules[index][k] for k in CAUGHT if k in rules[index]})
+                made.update({k: rules[index][k] for k in (*CAUGHT, "id") if k in rules[index]})
             rules[index] = made
     return f"Saved \u201c{made['name']}\u201d. It's used from the next sweep."
 
@@ -412,14 +513,18 @@ def try_rule(asked: dict) -> dict:
     try:
         done = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "try"], input=json.dumps({"rule": made, "mail": mail}),
                               capture_output=True, text=True, timeout=TRY_SECONDS)
-        caught = json.loads(done.stdout)
+        outcomes = json.loads(done.stdout)
+        caught = [n for n, result in enumerate(outcomes) if result == "matched"]
     except subprocess.TimeoutExpired:
         raise Refused("This rule takes too long to check, so a sweep would skip it. Simplify its pattern: avoid repeats inside "
                       "repeats, such as (a+)+.")
     except ValueError:
         raise Refused("The rule couldn't be tried. Close the control panel, open it again and try once more.")
-    return {"total": len(mail), "unread": unread,
-            "caught": [{"from": printable(mail[n]["from"]), "subject": printable(mail[n]["subject"]) or "(no subject)"} for n in caught]}
+    coverage = [{"folder": row["account"].folder, "tested": len(row["mail"]),
+                 "omitted": max(0, row["total"] - len(row["mail"]))} for row in left if "mail" in row]
+    return {"total": len(mail), "unread": unread, "coverage": coverage,
+            "excluded": outcomes.count("excluded"), "unknown": outcomes.count("unknown"),
+            "caught": [{"from": printable(mail[n]["from"]), "subject": common.display_subject(mail[n]["subject"])} for n in caught]}
 
 
 def _kind(asked: dict) -> str:
@@ -435,6 +540,20 @@ def _address(value, what: str) -> str:
     return address
 
 
+_verified_file = None
+
+
+def legacy_identity(address):
+    try:
+        stat = os.stat(common.CREDENTIALS_PATH)
+        creds = accounts.load_credentials()
+        if creds and creds["email"].strip().casefold() == address.casefold():
+            return (address, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    except (OSError, UserFacingError):
+        pass
+    return None
+
+
 def save_account(asked: dict) -> str:
     """Sign in first, and save only what worked."""
     kind = _kind(asked)
@@ -448,6 +567,16 @@ def save_account(asked: dict) -> str:
     with mailbox_io.opened(account, password=password) as box:
         login = box.login
     keychain.save(address, password)
+    global _verified_file
+    if kind == "gmail":
+        _verified_file = None
+        original = legacy_identity(address)
+        if original:
+            saved = keychain.read(address)
+            if not saved:
+                raise Refused("Verify the Keychain password before removing the old file.")
+            with mailbox_io.opened(account, password=saved):
+                _verified_file = original
     with changing_config() as config:
         if not isinstance(config.get("accounts"), dict):
             config["accounts"] = {}
@@ -460,6 +589,7 @@ def save_account(asked: dict) -> str:
             config["digest_recipient"] = address
         on = config["accounts"][kind]["enabled"]
     _forget_problem(kind)
+    common.note_state(delivery_problem=None)
     work.read_mail()
     return f"Signed in to {LABELS[kind]} and saved. " + (f"The next sweep cleans {account.folder}." if on else f"{account.folder} is off, so it's left alone.")
 
@@ -481,15 +611,25 @@ def switch_account(asked: dict) -> str:
             config["accounts"] = {}
         item = config["accounts"].get(kind)
         config["accounts"][kind] = {**(item if isinstance(item, dict) else {"address": found[kind].address}), "enabled": on}
+    common.note_state(delivery_problem=None)
     work.read_mail()
     return f"{accounts.FOLDERS[kind]} is {'on: the next sweep cleans it' if on else 'off: it is left alone'}."
 
 
 def save_recipient(asked: dict) -> str:
     address = _address(asked.get("address"), "The digest's address")
+    if not common.valid_recipient(address):
+        raise Refused("Enter one valid digest recipient.")
     with changing_config() as config:
         config["digest_recipient"] = address
+    common.note_state(delivery_problem=None)
     return f"Saved. The digest goes to {address}."
+
+
+def delivery_mode(asked):
+    with changing_config() as config:
+        config["attention_only"] = asked.get("on") is True
+    return "Digest delivery preference saved."
 
 
 def switch_forever(asked: dict) -> str:
@@ -498,18 +638,41 @@ def switch_forever(asked: dict) -> str:
     return ""
 
 
-def delete_old_file(_asked: dict) -> str:
-    """Only once the Keychain has what's in it."""
-    creds = accounts.load_credentials()
-    found = [a for a in accounts.load_accounts(load_config())[0] if a.kind == "gmail"]
-    if creds and (not found or keychain.read(found[0].address) is None):
-        raise Refused("Gmail's app password isn't in the Keychain yet, so the file was kept. Choose Save and test sign-in for Gmail first.")
-    with contextlib.suppress(FileNotFoundError):
+def switch_auto(asked: dict) -> str:
+    on = asked.get("on") is True
+    with changing_config() as config:
+        config[sweeper.ON] = on
+    sweeper.start()
+    return "Automatic sweeping is on." if on else "Automatic sweeping is off. The daily run carries on."
+
+
+def delete_old_file(asked: dict) -> str:
+    global _verified_file
+    if asked.get("confirm") is not True or not _verified_file:
+        raise Refused("Verify the original Gmail sign-in and confirm removal first.")
+    with common.settings_lock():
+        config = load_config()
+        account = next((a for a in accounts.load_accounts(config)[0] if a.kind == "gmail"), None)
+        if not account or "gmail" not in config.get("accounts", {}) or legacy_identity(account.address) != _verified_file:
+            raise Refused("The Gmail account or original file changed. The file was kept.")
+        saved = keychain.read(account.address)
+        if not saved:
+            raise Refused("Verify the Keychain password again. The file was kept.")
+        with mailbox_io.opened(account, password=saved):
+            pass
+        if legacy_identity(account.address) != _verified_file:
+            raise Refused("The original file changed. It was kept.")
         os.remove(common.CREDENTIALS_PATH)
-    return "Deleted credentials.json. Gmail's app password is only in the Keychain now."
+        _verified_file = None
+    return "Deleted credentials.json. Gmail’s app password is in the Keychain."
 
 
 def restore_config(_asked: dict) -> str:
+    with common.settings_lock():
+        return _restore()
+
+
+def _restore():
     """Put back the last config.json that could be read. The broken one is
     kept beside it."""
     try:
@@ -521,33 +684,63 @@ def restore_config(_asked: dict) -> str:
     if not os.path.exists(common.CONFIG_LAST_GOOD_PATH):
         raise Refused("There's no earlier version to put back. The Rules section of README.md shows how config.json is written.")
     if os.path.exists(common.CONFIG_PATH):
-        shutil.copy2(common.CONFIG_PATH, BROKEN_PATH)
-    shutil.copy2(common.CONFIG_LAST_GOOD_PATH, common.CONFIG_PATH)
+        stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")
+        damaged = os.path.join(common.BASE_DIR, f"config.broken-{stamp}-{secrets.token_hex(4)}.json")
+        with open(common.CONFIG_PATH, "rb") as source, open(damaged, "xb") as backup:
+            os.fchmod(backup.fileno(), 0o600)
+            shutil.copyfileobj(source, backup)
+            backup.flush()
+            os.fsync(backup.fileno())
+    recovered = load_config(common.CONFIG_LAST_GOOD_PATH)
+    common.assign_ids(recovered)
+    recovered["spam_domain_perm_delete"] = False
+    recovered["spam_domain_perm_delete_epoch"] = secrets.token_hex(12)
+    recovered["sweep_automatically_epoch"] = secrets.token_hex(12)
+    common._write_json(recovered, common.CONFIG_PATH)
+    common.keep_last_good(recovered)
     work.read_mail()
-    return "Put back the last settings that worked. The broken file was kept as config.broken.json."
+    return "Settings restored. Permanent deletion is off. You can enable it again in Settings."
 
 
 def trash(asked: dict) -> str:
     """Move one message from Spam to Trash, if it's still the one on the page."""
-    account, listed = work.find(asked.get("id"))
+    try:
+        account, listed = work.find(asked.get("id"))
+    except Refused:
+        work.read_mail()
+        raise
     mark, uid = listed["mark"], listed["uid"]
     try:
-        with common.one_run_at_a_time(), mailbox_io.opened(account, may_delete=True) as box:
-            raw = box.read(uid)
-            try:
-                if raw is None or box.mark(uid, raw) != mark:
-                    raise mailbox_io.Gone()
-                box.to_trash(uid, raw)
-            except mailbox_io.Gone:
-                work.read_mail()
-                raise Refused(f"That message isn't in {account.folder} any more, so nothing was moved. The list is being read again.")
+        with common.one_run_at_a_time(common.MOMENT), common.settings_lock():
+            common.active_account(account, load_config())
+            common.preserve_previous()
+            with mailbox_io.opened(account, may_delete=True) as box:
+                _move_listed(box, uid, mark, account)
             common.append_log({"timestamp": datetime.now(timezone.utc).isoformat(), "account": account.kind, "uid": str(uid),
                                "from": listed["from"], "subject": listed["subject"], "check": "hand", "matched_rule": TRASHED_BY_YOU,
                                "deletion_type": "trash", "version": common.PROJECT_VERSION})
     except Busy:
         raise Refused("A sweep or digest is running, so nothing was moved. Wait for it to finish, then try again.")
+    except mailbox_io.Unconfirmed as error:
+        common.logger.warning("%s", error)
+        work.read_mail()
+        raise
+    except (UserFacingError, OSError):
+        work.read_mail()
+        raise
+    activity.record("manual")
     work.gone(mark)
-    return f"Moved \u201c{printable(listed['subject'], 60) or '(no subject)'}\u201d to Trash."
+    return f"Moved \u201c{common.display_subject(listed['subject'], 60)}\u201d to Trash."
+
+
+def _move_listed(box, uid, mark, account):
+    raw = box.read(uid)
+    try:
+        if raw is None or box.mark(uid, raw) != mark:
+            raise mailbox_io.Gone()
+        box.change(uid, raw)
+    except mailbox_io.Gone:
+        raise Refused(f"That message isn't in {account.folder} any more, so nothing was moved. Refreshing the list.")
 
 
 def run_now(asked: dict) -> str:
@@ -560,6 +753,8 @@ def run_now(asked: dict) -> str:
 def opened() -> None:
     """The page has just been opened: sweep, if there's an account to clean.
     Settings that can't be read are left for the page to explain."""
+    with contextlib.suppress(Exception):  # the page says if it isn't going
+        sweeper.start()
     try:
         found, _ = accounts.load_accounts(load_config())
         if any(a.enabled for a in found):
@@ -575,7 +770,7 @@ def read_again(_asked: dict) -> str:
 
 
 ACTIONS = {"rule/save": save_rule, "rule/delete": delete_rule, "rule/switch": switch_rule, "rule/move": move_rule, "account/save": save_account,
-           "account/switch": switch_account, "recipient": save_recipient, "forever": switch_forever, "old-file": delete_old_file,
+           "account/switch": switch_account, "recipient": save_recipient, "delivery": delivery_mode, "forever": switch_forever, "auto": switch_auto, "old-file": delete_old_file,
            "restore": restore_config, "run": run_now, "trash": trash, "read": read_again}
 
 
@@ -780,6 +975,6 @@ if __name__ == "__main__":
     elif what == "try":
         given = json.load(sys.stdin)
         tried = compile_rule(given["rule"])
-        print(json.dumps([n for n, m in enumerate(given["mail"]) if matches(tried, m)]))
+        print(json.dumps([evaluate(tried, m) for m in given["mail"]]))
     else:
         main()
