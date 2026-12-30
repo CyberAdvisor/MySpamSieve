@@ -6,6 +6,7 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ## [3.0.0] — Unreleased
 
+- Completed a full review of the application and fixed bugs affecting mail monitoring, rule matching, message removal, settings recovery and digest delivery.
 - Home, Rules and Settings stay in one vertical column at every window width.
 - Added support email drafts, issue reporting from Home and direct opening in the mail app. Subjects contain only the app name and message type. Users send from their own mail app.
 - Added privacy-safe diagnostic summaries and a separate record of the last successful sweep.

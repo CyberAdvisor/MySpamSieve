@@ -80,7 +80,7 @@ The digest goes to the first address you save. Change it under **Digest**.
 5. **Next** → add the action **Run Shortcut** → pick **Spam Sieve Daily**.
 6. Turn **off** "Ask Before Running" so it runs on its own.
 
-To have your mail swept as soon as junk arrives as well, switch on **Automatic sweeping** in the control panel's **Settings**. The daily run starts it again after the Mac restarts. See [Automatic sweeping](README.md#automatic-sweeping).
+To have your mail swept as soon as junk arrives as well, turn on **Sweep as soon as junk arrives** under **Automatic sweeping** in the control panel's **Settings**. The daily run starts it again after the Mac restarts. See [Automatic sweeping](README.md#automatic-sweeping).
 
 The Mac has to be on, awake and logged in at that time. If a run is missed, the control panel and the next digest say so.
 
@@ -88,10 +88,10 @@ The Mac has to be on, awake and logged in at that time. If a run is missed, the 
 
 ## Updating
 
-Read [Updating to 3.0](README.md#updating-to-30) before updating an existing installation. Pause automatic activity and make a private backup first. The new runtime requires `activity.py` along with the other programs and the web folder.
+For 1.x or MySpammy, follow the [older upgrade instructions](UPGRADING.md) first. For 2.x, read [Updating to 3.0](README.md#updating-to-30) before updating an existing installation. Pause automatic activity and make a private backup first. The new runtime requires `activity.py` along with the other programs and the web folder.
 
 ```bash
 cd ~/Documents/Projects/MySpamSieve && git pull
 ```
 
-The next run uses the new version. The first sweep or settings save adds permanent rule IDs and keeps a private recovery copy. Check your digest recipient and preferred delivery mode. If the control panel is open, close it and open it again. Before updating, read [CHANGELOG.md](CHANGELOG.md) for anything you need to do; coming from 1.x, follow [Steps to update](README.md#steps-to-update) in the README.
+The next run uses the new version. The first sweep or settings save adds permanent rule IDs and keeps a private recovery copy. Check your digest recipient and preferred delivery mode. If the control panel is open, close it and open it again. For changes by version, see the [changelog](CHANGELOG.md).
