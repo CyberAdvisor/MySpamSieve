@@ -1,5 +1,5 @@
 'use strict';
-// Change log: v3.0.0 (2026-12-30) Open drafts directly with only the app name and message type in the subject.
+// Change log: v3.0.0 (2026-12-30) Open support drafts directly and offer a weekly usage switch.
 // The control panel's page. Everything from mail or settings is put on the page
 // as text, never as HTML, so nothing in a message can run here.
 const FIELDS = [['from', 'From'], ['subject', 'Subject'], ['to', 'To'], ['body', 'Message text']];
@@ -354,6 +354,13 @@ function settings() {
         quiet(data.attentionOnly ? 'New messages, problems and a weekly confirmation during quiet periods. Daily sweeping continues.' : 'Off. You receive a digest every day.'))),
     quiet('It shows a count for each rule. To list a rule’s messages too in the digest and on Home, edit the rule. Mail from domains that don’t exist is only ever counted.')),
     automatic(),
+    h('section', { class: 'card', id: 'usage-card' }, h('h2', null, 'Usage reporting'),
+      h('div', { class: 'line last' }, onOff('usage', data.usage, 'Share a weekly usage count', () => { ui.errorAt = 'usage'; act('usage', { on: !data.usage }); }),
+        h('div', { class: 'words' }, h('strong', null, 'Share a weekly usage count'),
+          quiet(data.usage ? 'On. The first count waits at least 24 hours.' : 'Off. No usage counts are sent.'))),
+      quiet('This helps estimate how many copies of My Spam Sieve are in use. After a successful sweep, the app sends its name and version to GoatCounter at most once a week. No mail, account details or device identifiers are included.'),
+      quiet('GoatCounter sees your IP address when the request arrives. ', h('a', { href: 'https://www.goatcounter.com/help/privacy', target: '_blank', rel: 'noopener noreferrer' }, 'GoatCounter privacy policy')),
+      ui.errorAt === 'usage' ? errorLine() : null),
     h('section', { class: 'card' }, h('h2', null, 'Questions, Problems, Suggestions?'),
       quiet('Prepare a support email to review and send from your mail app.'),
       h('div', { class: 'buttons' }, button('contact', 'Contact support', () => go('support')))),

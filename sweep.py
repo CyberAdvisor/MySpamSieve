@@ -26,7 +26,7 @@ number it caught is added to its "total_hits".
 Version: 3.0.0
 
 Change log:
-  - v3.0.0 (2026-12-30): Remember the last successful sweep for support.
+  - v3.0.0 (2026-12-30): Track successful sweeps and schedule optional weekly reporting.
   - v3.0.0 (2026-12-30): Recheck account, target and permissions. Track confirmed outcomes by rule ID.
   - v2.2.0 (2026-12-29): --new checks only what hasn't been checked with the same rules.
     seen.json remembers which those are, by number only. --wait gives a sweep
@@ -65,6 +65,7 @@ from datetime import datetime, timezone
 import activity
 import common
 import mailbox_io
+import usage
 from accounts import load_accounts
 from common import (
     MOMENT,
@@ -318,6 +319,8 @@ def sweep(new_only: bool = False, requested=None) -> bool:
         if successful:
             updates["successful_sweep"] = {"at": now}
         note_state(**updates)
+    if successful:
+        usage.after_sweep()
     return fine
 
 

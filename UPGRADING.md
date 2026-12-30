@@ -8,7 +8,7 @@ Before changing versions, pause all scheduled Shortcuts and turn off automatic s
 
 On upgrade, 3.0 keeps a private copy of earlier files in `before-3.0/`. A settings save or sweep assigns permanent rule IDs. The first sweep rechecks existing messages. Remaining mail without reporting history can appear as new.
 
-- **Unreadable settings.** If the panel offers recovery, restore the last valid settings. Each valid save refreshes the recovery copy. Recovery switches permanent deletion off and preserves damaged settings separately in dated `config.broken-*.json` files. Check your accounts, recipient and rules before continuing.
+- **Unreadable settings.** If the panel offers recovery, restore the last valid settings. Each valid save refreshes the recovery copy. Recovery switches off permanent deletion and usage reporting and preserves damaged settings separately in dated `config.broken-*.json` files. Check your accounts, recipient and rules before continuing.
 - **Unreadable activity history.** The app keeps damaged records in a dated `damaged-state-` folder. You may see previously reported messages again.
 - **Returning to an earlier version.** Pause automation, preserve the current installation, then restore the earlier code and its matching settings and state together in a separate folder. Check the paths in both Shortcuts. Compare activity since the backup with the restored logs to avoid repeating reports. Run only one installation against a mailbox. Restoring files cannot undo changes on the mail server.
 

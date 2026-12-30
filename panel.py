@@ -16,7 +16,7 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 3.0.0
 
 Change log:
-  - v3.0.0 (2026-12-30): Prepare privacy-safe diagnostics for support drafts.
+  - v3.0.0 (2026-12-30): Prepare safe support diagnostics and control weekly reporting.
   - v3.0.0 (2026-12-30): Show monitoring, statistics and preview coverage. Verify settings recovery and manual actions.
   - v2.2.0 (2026-12-29): Settings has automatic sweeping, and opening the panel starts it
     if it's on and had stopped. What's left is read again after an automatic
@@ -59,6 +59,7 @@ import digest
 import keychain
 import mailbox_io
 import sweeper
+import usage
 from accounts import KINDS, LABELS, Account
 from common import Busy, UserFacingError, changing_config, describe_failure, load_config, load_state, printable
 from rules import Mistake, compile_rule, listed_in_digest, evaluate
@@ -395,6 +396,7 @@ def state() -> dict:
                      "Set exactly one valid digest recipient in Settings. Unreported activity is kept."
                      if found and not common.valid_recipient(recipient) else ran.get("delivery_problem")),
         "rules": views, "revision": revision(config),
+        "usage": usage.enabled(config),
         "attentionOnly": config.get("attention_only") is True,
         "recipient": recipient if isinstance(recipient, str) and recipient != "you@example.com" else "",
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
@@ -626,6 +628,15 @@ def save_recipient(asked: dict) -> str:
     return f"Saved. The digest goes to {address}."
 
 
+def switch_usage(asked):
+    on = asked.get("on") is True
+    with changing_config() as config:
+        if on and not usage.enabled(config):
+            config["usage_enabled_at"] = time.time_ns()
+        config["usage_reporting"] = on
+    return "Usage reporting preference saved."
+
+
 def delivery_mode(asked):
     with changing_config() as config:
         config["attention_only"] = asked.get("on") is True
@@ -693,13 +704,14 @@ def _restore():
             os.fsync(backup.fileno())
     recovered = load_config(common.CONFIG_LAST_GOOD_PATH)
     common.assign_ids(recovered)
+    recovered["usage_reporting"] = False
     recovered["spam_domain_perm_delete"] = False
     recovered["spam_domain_perm_delete_epoch"] = secrets.token_hex(12)
     recovered["sweep_automatically_epoch"] = secrets.token_hex(12)
     common._write_json(recovered, common.CONFIG_PATH)
     common.keep_last_good(recovered)
     work.read_mail()
-    return "Settings restored. Permanent deletion is off. You can enable it again in Settings."
+    return "Settings restored. Permanent deletion is off. Usage reporting is off. You can change either in Settings."
 
 
 def trash(asked: dict) -> str:
@@ -769,7 +781,7 @@ def read_again(_asked: dict) -> str:
     return ""
 
 
-ACTIONS = {"rule/save": save_rule, "rule/delete": delete_rule, "rule/switch": switch_rule, "rule/move": move_rule, "account/save": save_account,
+ACTIONS = {"usage": switch_usage, "rule/save": save_rule, "rule/delete": delete_rule, "rule/switch": switch_rule, "rule/move": move_rule, "account/save": save_account,
            "account/switch": switch_account, "recipient": save_recipient, "delivery": delivery_mode, "forever": switch_forever, "auto": switch_auto, "old-file": delete_old_file,
            "restore": restore_config, "run": run_now, "trash": trash, "read": read_again}
 

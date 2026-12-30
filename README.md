@@ -25,6 +25,8 @@ You’ll need a Mac with Shortcuts, Apple’s Command Line Tools and an app pass
 4. **Try a rule** on the remaining mail using the [example below](#rules). Once you’re happy with the results, save the rule and choose **Sweep now** to apply it to existing mail.
 5. **Check delivery.** Choose **Send digest now** and confirm it arrives. Then [schedule Spam Sieve Daily](INSTALL.md#step-6--schedule-the-daily-run) for a time when your Mac is on, awake and logged in.
 
+**Weekly usage reporting is on by default.** You can [turn it off in Settings](#usage-reporting) before the first count.
+
 The daily Shortcut checks all mail in the enabled Spam and Junk folders and sends a digest when due. You can also turn on [automatic sweeping](#automatic-sweeping) to handle new arrivals between daily runs.
 
 ## Safety
@@ -112,6 +114,14 @@ Under **Settings → Digest**, enter one recipient. Choose a mailbox you trust b
 | The panel has stopped | Open **Spam Sieve Panel** again. The local panel closes after a few minutes of inactivity. |
 | Settings can’t be read | Use the recovery option in the panel. It restores the last valid copy with permanent deletion off. Check the restored accounts and rules before continuing. |
 | A rule didn’t catch a message | Check its position, conditions and exceptions. Look for errors on Home and use **Try it** while the message is still in the folder. |
+
+## Usage reporting
+
+To estimate how many installations are active, My Spam Sieve sends a weekly count to GoatCounter. **Settings → Usage reporting → Share a weekly usage count** turns this off at any time. It’s on by default for new installations and upgrades unless you previously switched it off. Restoring settings turns it off. Mail processing works the same either way.
+
+The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
+
+For 3.0.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.0`. The app sends its name and version. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 

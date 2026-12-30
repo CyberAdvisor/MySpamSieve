@@ -2,6 +2,8 @@
 
 For the optional [email support feature](README.md#email-support), use your default mail app. No support account or additional software is required.
 
+**Usage reporting** is on by default. You can switch it off in **Settings → Usage reporting**. The first successful sweep starts a 24-hour wait before any count can be sent. See [what GoatCounter receives](README.md#usage-reporting).
+
 ## Requirements
 
 - A Mac with the **Shortcuts** app (macOS 12 Monterey or later)
@@ -88,7 +90,7 @@ The Mac has to be on, awake and logged in at that time. If a run is missed, the 
 
 ## Updating
 
-For 1.x or MySpammy, follow the [older upgrade instructions](UPGRADING.md) first. For 2.x, read [Updating to 3.0](README.md#updating-to-30) before updating an existing installation. Pause automatic activity and make a private backup first. The new runtime requires `activity.py` along with the other programs and the web folder.
+For 1.x or MySpammy, follow the [older upgrade instructions](UPGRADING.md) first. For 2.x, read [Updating to 3.0](README.md#updating-to-30) before updating an existing installation. Pause automatic activity and make a private backup first. The new runtime requires `activity.py` and `usage.py` along with the other programs and the web folder.
 
 ```bash
 cd ~/Documents/Projects/MySpamSieve && git pull

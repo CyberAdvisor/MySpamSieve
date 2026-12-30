@@ -10,6 +10,7 @@ Keep the installation folder and its backups private. The app stores settings in
 
 | Setting | Effect |
 | --- | --- |
+| `usage_reporting` | Defaults to on when absent. Set to `false` to disable [weekly reporting](README.md#usage-reporting). Invalid values suppress reporting. |
 | `sweep_automatically` | Set to `true` to watch enabled accounts between daily sweeps. |
 | `attention_only` | Set to `true` for [attention-only delivery](README.md#the-digest). The default is daily. |
 | `digest_recipient` | One email address. Only enabled accounts can send. Gmail is tried first, with iCloud available if connection or sign-in fails before sending. |
@@ -68,6 +69,12 @@ The panel and daily Shortcut perform full sweeps. The monitor groups arrivals fo
 
 Reading mail leaves its read status alone. An iCloud move marks the message read before copying it to Trash. The app reads back and compares the copy before removing the original. An interrupted move can leave a read message in Junk. Check both folders before retrying an unconfirmed action.
 
+## Weekly count
+
+Successful full and automatic sweeps share a single schedule in `state.json`. The app records the next eligible time before starting a separate helper. The helper rechecks the preference and uses a single HTTPS GET without a cookie, referrer, user-specific identifier, redirect or JavaScript. The app and version appear in the count path and the fixed client header. The local schedule and the time the setting was re-enabled stay on the Mac.
+
+Count attempts are spaced at least seven days apart while local state is intact. Restoring an older backup or losing state can change the schedule. Off switches, offline Macs, filtering and shared connections can all affect the estimate. Weekly totals cannot establish the number of distinct people.
+
 ## Diagnostics
 
 The optional `debug_spam.py` script connects to **live mail** using read-only access. It can display sensitive information. Keep its output private. Use **Try it** for a single proposed rule. The commands below require a source checkout that includes the script.
@@ -90,6 +97,7 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 
 | File | Purpose |
 |---|---|
+| `usage.py` | Optional weekly count after a successful sweep |
 | `daily.py` | Daily sweep and digest delivery decision |
 | `activity.py` | Monthly totals and rolling rule history in local state |
 | `sweeper.py` | Automatic sweeping: runs the sweep as soon as junk arrives |

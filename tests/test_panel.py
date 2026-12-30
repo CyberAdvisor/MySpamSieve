@@ -375,6 +375,17 @@ class Panel(pretend.Case):
                                                "accounts": {"gmail": {"address": "me@gmail.example", "enabled": True}}})
         self.assertEqual(json.load(open(os.path.join(PLACE, "pretend-keychain.json"))), {"me@gmail.example": PASSWORDS["me@gmail.example"]})
 
+    # Change log: v3.0.0 (2026-12-30) Reporting preference and recovery.
+    def test_usage_setting(self):
+        self.open()
+        self.assertTrue(self.state()["usage"])
+        for value, expected in [(False, False), (True, True), ("yes", False)]:
+            code, response = self.ask("usage", {"on": value})
+            self.assertEqual(code, 200)
+            self.assertIs(response["state"]["usage"], expected)
+            self.assertIs(self.saved_config()["usage_reporting"], expected)
+        self.assertEqual(len(self.saved_config()["rules"]), 1)
+
     def test_settings(self):
         self.open()
         self.refused("recipient", {"address": "nobody"}, "isn't an email")
@@ -446,4 +457,5 @@ class Panel(pretend.Case):
         self.assertEqual((code, answer["unreadable"], answer["spare"]), (409, True, True))
         self.assertEqual(self.ask("restore")[0], 200)
         self.assertEqual(self.saved_config()["rules"][0]["name"], good["rules"][0]["name"])
+        self.assertIs(self.saved_config()["usage_reporting"], False)
         self.assertEqual(next(Path(PLACE).glob("config.broken-*.json")).read_text(), '{"rules": [')
