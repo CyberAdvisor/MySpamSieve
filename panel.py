@@ -13,9 +13,10 @@ stops by itself a few minutes after the page is closed.
 Opening it runs sweep.py, as Sweep now and the daily run do. The only mail this program
 changes by itself is one message at a time, moved to Trash by Trash it.
 
-Version: 3.0.0
+Version: 3.0.1
 
 Change log:
+  - v3.0.1 (2026-12-31): Include the running monitor’s start time in Home status.
   - v3.0.0 (2026-12-31): Separate message explanations from operational problems on Home.
   - v3.0.0 (2026-12-31): Clean mail display names on Home and in rule previews.
   - v3.0.0 (2026-12-30): Prepare safe support diagnostics and control weekly reporting.
@@ -345,8 +346,14 @@ def _left(config=None) -> dict:
 def _auto(config: dict, ran: dict, found: list) -> dict:
     """How automatic sweeping is going, for each account that's on."""
     on, wrong = sweeper.setting(config)
-    watched = sweeper.monitoring(config, found)
-    return {"on": on, "problem": wrong, "stopped": sweeper.stopped(config), "last": _ran(ran, "auto"), "watched": watched}
+    alive = on and sweeper.running()
+    saved = sweeper.details()
+    watched = sweeper.monitoring(config, found, saved=saved, alive=alive)
+    started = saved.get("started") if alive else None
+    if type(started) not in (float, int) or not 0 < started <= time.time():
+        started = None
+    return {"on": on, "problem": wrong, "stopped": on and not alive, "started": started,
+            "last": _ran(ran, "auto"), "watched": watched}
 
 
 def support_problem(text):

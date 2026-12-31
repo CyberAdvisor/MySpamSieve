@@ -4,6 +4,11 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [3.0.1] — 2026-12-31
+
+- Home shows how long the automatic monitor has been running. The timer resets when the monitor restarts. Reopening Home or reconnecting an account leaves it running.
+- Home shows **Off** when automatic sweeping is disabled and **Stopped** when it is enabled but the monitor is no longer running.
+
 ## [3.0.0] — 2026-12-31
 
 This release includes a full application review and bug fixes for mail monitoring, rule matching, message removal, settings recovery and digest delivery.

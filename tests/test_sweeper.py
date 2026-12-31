@@ -1,4 +1,5 @@
 """Automatic sweeping, on pretend mail."""
+# Change log: v3.0.1 (2026-12-31) Check session uptime, reconnects and monitor restarts.
 # Change log: v3.0.0 (2026-12-31) Check ambiguous sender protection during automatic sweeps.
 import json
 import os
@@ -14,6 +15,7 @@ import daily
 import digest
 import domain_check
 import mailbox_io
+import panel
 import sweep
 import sweeper
 from accounts import Account
@@ -92,6 +94,19 @@ class Waiting(pretend.Case):
 
 
 class Setting(pretend.Case):
+    def test_uptime_requires_a_running_monitor_and_valid_start(self):
+        for on, running, started, expected in [
+                (False, True, 100, None), (True, False, 100, None),
+                (True, True, None, None), (True, True, True, None),
+                (True, True, "invalid", None), (True, True, 300, None),
+                (True, True, 100.5, 100.5)]:
+            with mock.patch.object(sweeper, "running", return_value=running), \
+                    mock.patch.object(sweeper, "details", return_value={"started": started}), \
+                    mock.patch.object(time, "time", return_value=200):
+                info = panel._auto({"sweep_automatically": on}, {}, [])
+                self.assertEqual(info["started"], expected)
+                self.assertEqual(info["stopped"], on and not running)
+
     def test_only_true_is_on(self):
         self.assertEqual([sweeper.setting(c) for c in ({}, {"sweep_automatically": False}, {"sweep_automatically": True})], [(False, None), (False, None), (True, None)])
         for bad in ("true", 1, None, 30):
@@ -209,6 +224,19 @@ class Real(pretend.Case):
         with common.one_run_at_a_time(10):  # the sweep has saved everything
             pass
 
+    def test_uptime_follows_the_monitor_process(self):
+        self.on()
+        def home():
+            return panel._auto(common.load_config(), {}, [GMAIL])
+        first = home()["started"]
+        self.assertIsNotNone(first)
+        sweeper.start()  # reopening the panel while the monitor is running
+        self.assertEqual(home()["started"], first)
+        self.off()
+        self.assertIsNone(home()["started"])
+        self.on()
+        self.assertGreater(home()["started"], first)
+
     def test_sweeps_when_junk_arrives(self):
         self.on()  # what was there before it started is swept too
         for server in self.servers.values():
@@ -248,6 +276,7 @@ class Real(pretend.Case):
         sweeper.start()
         soon(self, lambda: sweeper.details().get("gmail", {}).get("mode") == "15-minute fallback")
         self.settled(self.icloud)
+        started = sweeper.details()["started"]
         self.gmail.add(self.gmail.spam, message(subject="prize 2"))
         soon(self, lambda: self.gmail.subjects(self.gmail.spam) == ["Left alone"])
         self.assertTrue(self.icloud.waiting)
@@ -256,6 +285,8 @@ class Real(pretend.Case):
         self.gmail.fault = None
         self.settled()
         soon(self, lambda: sweeper.details()["gmail"]["mode"] == "Real-time")
+
+        self.assertEqual(sweeper.details()["started"], started)
 
     def test_after_the_connection_drops(self):
         self.on()

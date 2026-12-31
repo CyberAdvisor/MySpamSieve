@@ -15,9 +15,10 @@ time that fails. A refused IDLE switches that account to a 15-minute check.
 config.json holds "sweep_automatically". Anything but true means off.
 sweeper.json says how each connection is, for the control panel.
 
-Version: 3.0.0
+Version: 3.0.1
 
 Change log:
+  - v3.0.1 (2026-12-31): Record the start of this monitor session independently of account connections.
   - v3.0.0 (2026-12-30): Coalesce queued checks, report health and fall back to timed checks.
   - v2.2.0 (2026-12-29): New file.
 """
@@ -103,7 +104,7 @@ _status_lock = threading.Lock()
 
 
 def details() -> dict:
-    """Last monitoring details by provider."""
+    """Monitor start time and last connection details by provider."""
     try:
         with open(STATUS_PATH, encoding="utf-8") as f:
             saved = json.load(f)
@@ -116,10 +117,13 @@ def status():
     return {k: row.get("problem") for k, row in details().items() if isinstance(row, dict)}
 
 
-def monitoring(config, found):
-    saved, now = details(), time.time()
+def monitoring(config, found, *, saved=None, alive=None):
+    if saved is None:
+        saved = details()
+    now = time.time()
     enabled = setting(config)[0]
-    alive = enabled and running()
+    if alive is None:
+        alive = enabled and running()
     rows = []
     for account in found:
         data = saved.get(account.kind)
@@ -313,7 +317,13 @@ def work() -> bool:
     start again, as there's a new version."""
     arrived, watches, said, began = Pending(), {}, None, 0.0
     active_epoch = None
-    _save_status(lambda now: now.clear())
+    # Only the process holding the monitor lock starts a session. Reconnecting
+    # a mailbox or reopening Home must not reset it.
+    def begin(saved):
+        saved.clear()
+        saved["started"] = time.time()
+
+    _save_status(begin)
     try:
         while os.path.exists(PROGRAM):  # until the program is deleted
             if _updated():

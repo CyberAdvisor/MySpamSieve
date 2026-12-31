@@ -96,4 +96,4 @@ For 1.x or MySpammy, follow the [older upgrade instructions](UPGRADING.md) first
 cd ~/Documents/Projects/MySpamSieve && git pull
 ```
 
-The next run uses the new version. The first sweep or settings save adds permanent rule IDs and keeps a private recovery copy. Check your digest recipient and preferred delivery mode. If the control panel is open, close it and open it again. For changes by version, see the [changelog](CHANGELOG.md).
+After updating to 3.0.1, reopen the control panel with its Shortcut. If automatic sweeping is on, the new monitor starts a fresh uptime counter. Home may briefly show **Unavailable** while it starts. The first sweep or settings save adds permanent rule IDs and keeps a private recovery copy. Check your digest recipient and preferred delivery mode. For changes by version, see the [changelog](CHANGELOG.md).

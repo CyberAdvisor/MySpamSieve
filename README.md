@@ -6,14 +6,14 @@ My Spam Sieve runs on your Mac and cleans up **Gmail Spam** and **iCloud Junk**.
 
 It’s free and works with one Gmail account, one iCloud Mail account or both. It never sweeps your Inbox.
 
-**Version 3.0.0** · [Install on your Mac](INSTALL.md) · [Update an existing installation](#updating-to-30) · [What’s new](CHANGELOG.md) · [Get help](#email-support)
+**Version 3.0.1** · [Install on your Mac](INSTALL.md) · [Update an existing installation](#updating-to-30) · [What’s new](CHANGELOG.md) · [Get help](#email-support)
 
 > [!IMPORTANT]
 > Opening the control panel with its Shortcut starts a real sweep once you have an enabled account. **Try it** tests a rule without moving mail. Leave permanent deletion off while you check the results.
 
-![Home shows both accounts monitoring in real time, 12 messages moved to Trash, why two messages stayed in Spam and Junk, and the monthly summary.](images/home.png)
+![Home shows monitoring uptime, both accounts in real time, 12 messages moved to Trash, why two messages stayed in Spam and Junk, and the monthly summary.](images/home.png)
 
-*The screenshots show the 3.0.0 control panel with fictional mail and example statistics.*
+*The screenshots show the 3.0 control panel with fictional mail and example statistics.*
 
 ## Get started
 
@@ -51,6 +51,7 @@ If something went to Trash by mistake, switch off the responsible rule and resto
 
 ## Reading Home
 
+- **Monitoring uptime** is new in 3.0.1. It shows elapsed time since the automatic monitor started, including time the Mac spent asleep. It resets when the monitor restarts. Reopening Home or reconnecting to a mail server won’t reset it. **Off** means automatic sweeping is disabled. **Stopped** means it’s enabled but the monitor isn’t running. **Unavailable** means the start time couldn’t be verified.
 - **Monitoring** shows each account’s status and last successful check. A check is overdue if it’s more than a minute past its expected time.
 - **Deleted since the last digest** includes moves to Trash. Only confirmed actions count. The domain check reports totals without senders or subjects.
 - **Still in Spam and Junk** shows why the last sweep left each message there. **Check again** refreshes the list. If there’s no result yet, **Sweep now** checks the messages again. **Trash it** moves one message after verifying the account and message. **Make a rule** starts a rule from that example.
@@ -126,7 +127,7 @@ To estimate how many installations are active, My Spam Sieve sends a weekly coun
 
 The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
 
-For 3.0.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.0`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
+For 3.0.1 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.1`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 
@@ -139,6 +140,8 @@ Choose **Create Email** to open a draft addressed to **cyberadvisor@icloud.com**
 The body includes what you enter, the app and macOS versions, monitoring status, the last successful sweep and general error summaries. Automatic diagnostics exclude account addresses, passwords, rules, raw logs and email contents. Keep private information out of your description and screenshots.
 
 ## Updating to 3.0
+
+**Coming from 3.0.0?** Follow [Updating](INSTALL.md#updating). The new monitor starts its uptime counter at zero.
 
 **Coming from 2.x?** Pause the daily automation, turn off automatic sweeping and let any current sweep finish. Make a private backup of the entire installation, including settings and state. Closing the panel alone leaves monitoring running.
 

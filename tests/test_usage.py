@@ -8,6 +8,7 @@ import sweep
 import usage
 
 
+# Change log: v3.0.1 (2026-12-31) Simulate a version distinct from the installed release.
 class Reporting(pretend.Case):
     def setUp(self):
         super().setUp()
@@ -89,7 +90,7 @@ class Reporting(pretend.Case):
     def test_update_or_clock_reset(self):
         self.reserve()
         self.now += usage.DAY
-        with mock.patch.object(common, "PROJECT_VERSION", "3.0.1"):
+        with mock.patch.object(common, "PROJECT_VERSION", "99.0.0"):
             usage.after_sweep()
             self.assertEqual(common.load_state()["usage"]["next"], self.now + 6 * usage.DAY)
             self.now -= usage.WEEK

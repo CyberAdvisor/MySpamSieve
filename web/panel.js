@@ -1,4 +1,5 @@
 'use strict';
+// Change log: v3.0.1 (2026-12-31) Refresh monitoring uptime on Home without redrawing the page.
 // Change log: v3.0.0 (2026-12-31) Show the sweep explanation below each remaining sender.
 // Change log: v3.0.0 (2026-12-30) Open support drafts directly and offer a weekly usage switch.
 // The control panel's page. Everything from mail or settings is put on the page
@@ -102,6 +103,10 @@ async function poll() {
         if (data.finished.ok) toast(data.finished.text); else { ui.error = data.finished.text; if (!ui.edit && ui.screen !== 'support') ui.screen = 'home'; }
       }
       if (changed) draw();
+      else {
+        const clock = document.getElementById('monitor-uptime');
+        if (clock) clock.textContent = uptime(data.auto);
+      }
     }
   }
   clearTimeout(polling);
@@ -153,12 +158,25 @@ function monthly(s) {
     ].map(([label, value]) => h('div', null, h('strong', null, String(value)), quiet(label)))));
 }
 
+function uptime(auto) {
+  if (!auto.on) return 'Off';
+  if (auto.stopped) return 'Stopped';
+  const minutes = Math.floor((Date.now() / 1000 - auto.started) / 60);
+  if (!auto.started || minutes < 0) return 'Unavailable';
+  if (!minutes) return 'Less than a minute';
+  const days = Math.floor(minutes / 1440), hours = Math.floor(minutes / 60) % 24;
+  return [days && plural(days, 'day'), hours && plural(hours, 'hour'),
+    minutes % 60 && plural(minutes % 60, 'minute')].filter(Boolean).join(', ');
+}
+
 function home() {
   const total = data.deleted.reduce((n, g) => n + g.count, 0), left = data.left, on = data.accounts.some((a) => a.on), nothing = !data.accounts.some((a) => a.set);
   const some = (key, list, limit) => (ui.open[key] ? list : list.slice(0, limit));
   const sweeping = data.running === 'sweep', waiting = sweeping || data.settling; // the messages stay hidden until the results are all in
   return [
-    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Home'), quiet(`Last sweep: ${data.swept || 'not yet'}. Last digest: ${data.sent || 'not yet'}.`)),
+    h('div', { class: 'top' }, h('div', null, h('h1', null, 'Home'),
+      quiet('Monitoring uptime: ', h('span', { id: 'monitor-uptime' }, uptime(data.auto))),
+      quiet(`Last sweep: ${data.swept || 'not yet'}. Last digest: ${data.sent || 'not yet'}.`)),
       h('div', { class: 'buttons' }, button('sweep', data.running === 'sweep' ? 'Sweeping…' : 'Sweep now', () => run('sweep'), 'main', { disabled: Boolean(busy || data.running || !on) }),
         button('digest', data.running === 'digest' ? 'Sending…' : 'Send digest now', () => run('digest'), null, { disabled: Boolean(busy || data.running || nothing) }))),
     errorLine(), ...trouble(),
