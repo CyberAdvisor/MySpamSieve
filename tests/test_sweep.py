@@ -1,3 +1,4 @@
+# Change log: v3.0.0 (2026-12-31) Isolate pending move records between mailbox scenarios.
 import json
 import os
 
@@ -148,6 +149,8 @@ class Deleting(pretend.Case):
     run, but never lost, and never counted unless it has left Spam."""
 
     def check(self, kind, domain, fault, always=False, prepare=None):
+        # Each scenario creates an independent mailbox with reused test UIDs.
+        common.note_state(icloud_moves={})
         s = self.server(kind, [message(GONE if domain else "a@b.example", "prize 1"), message(subject="other"),
                                message(GONE if domain else "a@b.example", "prize 2")])
         s.folders[s.spam][1].flags.add("\\Deleted")  # marked by some other mail app: not ours to remove
@@ -193,6 +196,7 @@ class Deleting(pretend.Case):
                 def prepare(s):
                     s.spoil, s.says_copyuid = spoil, told
                 s = self.server("icloud", [message(subject="prize 1"), message(subject="prize 2")])
+                common.note_state(icloud_moves={})
                 prepare(s)
                 self.config([PRIZE], kinds=["icloud"])
                 self.assertFalse(sweep.run())

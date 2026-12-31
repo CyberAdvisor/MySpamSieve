@@ -16,6 +16,8 @@ changes by itself is one message at a time, moved to Trash by Trash it.
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Separate message explanations from operational problems on Home.
+  - v3.0.0 (2026-12-31): Clean mail display names on Home and in rule previews.
   - v3.0.0 (2026-12-30): Prepare safe support diagnostics and control weekly reporting.
   - v3.0.0 (2026-12-30): Show monitoring, statistics and preview coverage. Verify settings recovery and manual actions.
   - v2.2.0 (2026-12-29): Settings has automatic sweeping, and opening the panel starts it
@@ -58,6 +60,7 @@ import daily
 import digest
 import keychain
 import mailbox_io
+import sweep
 import sweeper
 import usage
 from accounts import KINDS, LABELS, Account
@@ -280,7 +283,7 @@ def _deleted(config: dict) -> list:
         if not by_hand and e.get("rule_id") not in listed:
             continue
         mail.append({
-            "from": printable(e.get("from")), "subject": common.display_subject(e.get("subject")),
+            "from": common.display_names(e.get("from")), "subject": common.display_subject(e.get("subject")),
             "account": LABELS.get(e.get("account", "gmail"), "?"), "forever": forever})
     shown = [{"why": why, "count": total[why], "note": "", "mail": mail[::-1][:200]} for why, mail in groups.items()]
     if any(counts.values()):
@@ -289,12 +292,50 @@ def _deleted(config: dict) -> list:
     return shown
 
 
-def _left() -> dict:
+# Match only message notices, including older wording still in errors.log.
+# Filter before grouping so repeated notices do not get a count suffix.
+_MESSAGE_NOTICE = re.compile(
+    r"Message [0-9]+ in (?:Gmail Spam|iCloud Junk) (?:has an ambiguous From or To header|"
+    r"has no unambiguous sender|could not be read|could not be evaluated safely for rules) and was left untouched\."
+    r"|A sender in (?:Gmail Spam|iCloud Junk)(?:, .*,)? has no well-formed domain, "
+    r"so only your rules were used(?: on that message)?\."
+    r"|A message in (?:Gmail Spam|iCloud Junk) \(number [0-9]+\) was too malformed to check, so it was left alone: .*"
+)
+
+_REASONS = {
+    "sender": "The sender address was unclear.",
+    "recipient": "The recipient list was unclear.",
+    "unreadable": "The message could not be read safely.",
+    "dns": "The domain check was inconclusive. A later sweep will retry.",
+    "domain": "The sender’s domain was malformed and no rule applied.",
+    "exception": "A rule exception kept this message.",
+    "partial": "Some rules could not be checked.",
+    "unmatched": "No rule matched.",
+    "no_rules": "No rules were enabled.",
+    "blocked": "The mail account did not allow removal.",
+    "refused": "The mail server refused removal.",
+    "unconfirmed": "Removal could not be confirmed.",
+    "interrupted": "The sweep stopped before it could finish.",
+}
+
+
+def _reason(entry, item):
+    reasons = entry.get("reasons") if isinstance(entry, dict) else None
+    saved = reasons.get(str(item.get("uid"))) if isinstance(reasons, dict) else None
+    if (isinstance(saved, list) and len(saved) == 2 and saved[0] == item["mark"]
+            and isinstance(saved[1], str) and saved[1] in _REASONS):
+        return _REASONS[saved[1]]
+    return "No result yet. Choose Sweep now to check."
+
+
+def _left(config=None) -> dict:
     with work.lock:
         left, reading, at = work.left, work.reading, work.read_at
     shown = []
+    seen = sweep.load_seen(sweep.checked_with(config if config is not None else load_config())) if left else {}
     for one in left:
-        mail = [{"id": x["mark"], "from": printable(x["from"]), "subject": common.display_subject(x["subject"]),
+        entry = seen.get(one["account"].kind)
+        mail = [{"reason": _reason(entry, x), "id": x["mark"], "from": common.display_names(x["from"]), "subject": common.display_subject(x["subject"]),
                  "address": printable(common.email_address(x["from"]))} for x in one.get("mail", [])]
         shown.append({"folder": one["account"].folder, "label": one["account"].label, "total": one.get("total", 0), "mail": mail[::-1],
                       "problem": one.get("problem")})
@@ -378,7 +419,8 @@ def state() -> dict:
         running, finished, settling = work.running, work.finished, work.settling
     stats, recent, tracked = activity.overview(ran)
     auto = _auto(config, ran, found)
-    problems = [_problem(x) for x in common.without_repeats(common.read_error_log())][-100:][::-1]
+    operational = [line for line in common.read_error_log() if not _MESSAGE_NOTICE.fullmatch(_problem(line)["text"])]
+    problems = [_problem(x) for x in common.without_repeats(operational)][-100:][::-1]
     for problem in problems:
         problem["summary"] = support_problem(problem["text"])
     views = []
@@ -402,7 +444,7 @@ def state() -> dict:
         "forever": config.get("spam_domain_perm_delete") is True, "swept": _ran(ran, "sweep"), "sent": _ran(ran, "digest"), "daily": _ran(ran, "daily"),
         "missed": daily.missed_since(datetime.now(timezone.utc)), "auto": auto, "problems": problems,
         "support": support_details(ran, auto, problems, shown),
-        "deleted": _deleted(config), "left": _left(), "running": running, "finished": finished, "settling": settling,
+        "deleted": _deleted(config), "left": _left(config), "running": running, "finished": finished, "settling": settling,
         "oldFile": bool(_verified_file and "gmail" in given and "gmail" in by_kind
                         and legacy_identity(by_kind["gmail"].address) == _verified_file)}
 
@@ -526,7 +568,7 @@ def try_rule(asked: dict) -> dict:
                  "omitted": max(0, row["total"] - len(row["mail"]))} for row in left if "mail" in row]
     return {"total": len(mail), "unread": unread, "coverage": coverage,
             "excluded": outcomes.count("excluded"), "unknown": outcomes.count("unknown"),
-            "caught": [{"from": printable(mail[n]["from"]), "subject": common.display_subject(mail[n]["subject"])} for n in caught]}
+            "caught": [{"from": common.display_names(mail[n]["from"]), "subject": common.display_subject(mail[n]["subject"])} for n in caught]}
 
 
 def _kind(asked: dict) -> str:

@@ -26,6 +26,9 @@ number it caught is added to its "total_hits".
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Remember why a message stayed, tied to its fingerprint.
+  - v3.0.0 (2026-12-31): Check the sender domain before recipient validation and user rules.
+  - v3.0.0 (2026-12-30): Skip ambiguous mail and count verified iCloud recoveries.
   - v3.0.0 (2026-12-30): Track successful sweeps and schedule optional weekly reporting.
   - v3.0.0 (2026-12-30): Recheck account, target and permissions. Track confirmed outcomes by rule ID.
   - v2.2.0 (2026-12-29): --new checks only what hasn't been checked with the same rules.
@@ -89,7 +92,7 @@ from common import (
     printable,
     record_rule_hit,
     run_safely,
-    sender_domain,
+    sender_address,
 )
 from domain_check import check_domain_registration
 from rules import Rule, compile_rules, first_match
@@ -101,7 +104,7 @@ NEW_WAIT = 120  # seconds an automatic sweep waits for another run to finish
 def domain_status(sender: str) -> str:
     """check_domain_registration()'s verdict on a sender. Only
     "unregistered" may lead to a deletion."""
-    domain = sender_domain(sender)
+    domain = sender.rpartition("@")[2].lower()
     if not domain:
         return "unknown"
     try:
@@ -125,6 +128,35 @@ def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: Coun
     uids = box.uids()
     batch["uids"] = uids
     checked.intersection_update(uids)
+
+    def record(uid, fields, intent, how):
+        details = {} if intent["check"] == "domain" else {"from": fields["from"], "subject": fields["subject"]}
+        append_log({"timestamp": datetime.now(timezone.utc).isoformat(), "account": box.account.kind,
+                    "uid": str(uid), **details, **intent, "deletion_type": how, "version": PROJECT_VERSION})
+        if intent["check"] == "hand":
+            activity.record("manual")
+            batch["results"].pop(uid, None)
+        elif intent["check"] == "domain":
+            batch["results"][uid] = "domain"
+        else:
+            batch["results"][uid] = intent["rule_id"]
+            hits[intent["rule_id"]] += 1
+
+    pending = {int(n) for n in box.moves}
+    checked.difference_update(pending)
+    for uid in pending.difference(uids):
+        completed = box.completed_copy(uid)
+        if completed:
+            raw, intent = completed
+            fields = {} if intent["check"] == "domain" else extract_fields(parse_message(raw))
+            record(uid, fields, intent, "trash")
+            deleted += 1
+    if pending:
+        uids.sort(key=lambda n: n not in pending)
+    # Only keep decisions for this account's still-present, previously checked mail.
+    # The fingerprint ties each decision to the original content and folder numbering.
+    prior = batch["reasons"]
+    reasons = batch["reasons"] = {str(n): prior[str(n)] for n in checked if str(n) in prior}
     for uid in uids:
         if uid in checked:
             continue
@@ -132,27 +164,72 @@ def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: Coun
         if raw is None:
             continue  # it left the folder since the list was made
         batch["results"][uid] = None
+        mark = box.mark(uid, raw)
+
+        def skipped(code):
+            reasons[str(uid)] = [mark, code]
+
         try:
-            fields = extract_fields(parse_message(raw))
-        except Exception as e:
-            logger.warning("A message in %s (number %d) was too malformed to check, so it was left alone: %s", folder, uid, e)
+            msg = parse_message(raw)
+            sender = sender_address(msg)
+        except Exception:
+            skipped("unreadable")
+            checked.add(uid)
+            logger.warning("Message %d in %s could not be read and was left untouched.", uid, folder)
+            continue
+        if not sender:
+            skipped("sender")
+            logger.warning("Message %d in %s has no unambiguous sender and was left untouched.", uid, folder)
             checked.add(uid)
             continue
 
-        status = domain_status(fields["from"])
-        if status == "malformed":
-            logger.warning("A sender in %s, %r, has no well-formed domain, so only your rules were used on that message.",
-                           folder, printable(fields["from"]))
+        previous = box.moves.get(str(uid))
+        status = domain_status(sender)
         if status in ("unregistered", "dotless"):
-            name, how = SPAM_DOMAIN_RULE_NAME, "permanent" if domain_forever and status == "unregistered" else "trash"
+            fields = {}
+            intent = {"check": "domain", "matched_rule": SPAM_DOMAIN_RULE_NAME}
+            how = "permanent" if domain_forever and status == "unregistered" and not previous else "trash"
         else:
-            rule = first_match(fields, rules, _too_slow)
-            if not rule:
-                if status != "unknown" or not sender_domain(fields["from"]):
+            if status == "malformed":
+                logger.warning("A sender in %s has no well-formed domain, so only your rules were used.", folder)
+            try:
+                fields = extract_fields(msg)
+            except Exception:
+                fields = {"unreadable": True}
+            if fields.get("unreadable"):
+                skipped("recipient" if "addresses" in fields else "unreadable")
+                logger.warning("Message %d in %s could not be evaluated safely for rules and was left untouched.", uid, folder)
+                if status != "unknown" and not previous:
                     checked.add(uid)
                 continue
-            name, how = rule.name, "trash"
+            if previous and previous["intent"]["check"] == "hand":
+                intent, how = previous["intent"], "trash"
+            else:
+                outcomes = set()
+                rule = first_match(fields, rules, _too_slow, outcomes)
+                if not rule:
+                    if previous:
+                        skipped("unconfirmed")
+                    elif status == "unknown":
+                        skipped("dns")
+                    elif status == "malformed":
+                        skipped("domain")
+                    elif "excluded" in outcomes:
+                        skipped("exception")
+                    elif "unknown" in outcomes or len(rules) != batch["rule_count"] or batch["rule_problems"]:
+                        skipped("partial")
+                    else:
+                        skipped("unmatched" if rules else "no_rules")
+                    if status != "unknown" and not previous:
+                        checked.add(uid)
+                    if previous:
+                        logger.warning("Unconfirmed action in Junk on message %d. It no longer matches. Check Junk and Trash.", uid)
+                        fine = False
+                    continue
+                intent = {"check": "rule", "matched_rule": rule.name, "rule_id": rule.rule_id}
+                how = "trash"
         if how in blocked:
+            skipped("blocked")
             continue
 
         try:
@@ -163,39 +240,38 @@ def clean(box: mailbox_io.Mailbox, rules: list, domain_forever: bool, hits: Coun
                                            current.get("spam_domain_perm_delete_epoch") != epoch):
                     how = "trash"
                 if how in blocked:
+                    skipped("blocked")
                     continue
+                box.intent = intent
                 box.change(uid, raw, how == "permanent")
         except mailbox_io.Gone:
             batch["results"].pop(uid, None)
             continue
+        except mailbox_io.Unconfirmed:
+            skipped("unconfirmed")
+            raise
         except mailbox_io.CannotDelete as e:
+            skipped("blocked")
             logger.error("%s", e)
             blocked.add(how)
             continue
         except imaplib.IMAP4.abort:
+            skipped("interrupted")
             raise
         except imaplib.IMAP4.error as e:
+            skipped("refused")
             logger.warning("A message in %s couldn't be deleted (%s), so it was left there and isn't counted. The next run "
                            "tries again.", folder, e)
             fine = False
             continue
 
-        append_log({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "account": box.account.kind,
-            "uid": str(uid),
-            **({} if status in ("unregistered", "dotless") else
-               {"from": fields["from"], "subject": fields["subject"], "rule_id": rule.rule_id}),
-            "check": "domain" if status in ("unregistered", "dotless") else "rule",
-            "matched_rule": name,
-            "deletion_type": how,
-            "version": PROJECT_VERSION,
-        })
-        batch["results"][uid] = "domain" if status in ("unregistered", "dotless") else rule.rule_id
+        except Exception:
+            skipped("interrupted")
+            raise
+
+        record(uid, fields, intent, how)
         deleted += 1
-        if status not in ("unregistered", "dotless"):
-            hits[rule.rule_id] += 1
-    return len(uids), deleted, fine and not blocked
+    return len(uids) + len(pending.difference(uids)), deleted, fine and not blocked
 
 
 def _save_hits(hits: Counter) -> None:
@@ -257,6 +333,7 @@ def sweep(new_only: bool = False, requested=None) -> bool:
                                   config.get("sweep_automatically_epoch") != requested["epoch"]):
         return True
     rules, mistakes = compile_rules(config.get("rules", []))
+    rule_count = len(rules)
     found, wrong = load_accounts(config)
     for text in wrong + mistakes:
         logger.warning("%s", text)
@@ -283,7 +360,10 @@ def sweep(new_only: bool = False, requested=None) -> bool:
             try:
                 with mailbox_io.opened(account, may_delete=True) as box:
                     checked = already_checked(seen, box) if new_only else set()
-                    batch = {"results": {}, "uids": []}
+                    entry = seen.get(account.kind)
+                    prior = entry.get("reasons") if checked and isinstance(entry, dict) else None
+                    batch = {"results": {}, "uids": [], "rule_count": rule_count, "rule_problems": bool(mistakes),
+                             "reasons": prior if isinstance(prior, dict) else {}}
                     try:
                         there, deleted, finished = clean(box, rules, domain_forever, hits, checked, config.get("spam_domain_perm_delete_epoch"), batch)
                         batch["complete"] = finished
@@ -292,7 +372,8 @@ def sweep(new_only: bool = False, requested=None) -> bool:
                             activity.record(box=box, batch=batch)
                         removed = [uid for uid, outcome in batch["results"].items() if outcome]
                         seen[account.kind] = {"address": account.address, "validity": box.validity, "folder": box.spam,
-                                              "uids": sorted(checked), "removed": sorted(removed)}
+                                              "uids": sorted(checked), "removed": sorted(removed),
+                                              "reasons": batch["reasons"]}
             except CannotRecord:
                 raise
             except Exception as e:  # the other account is still cleaned

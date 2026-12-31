@@ -1,6 +1,7 @@
 """The real 1.1.6, taken from git, and this version clean the same made-up
-Gmail Spam. They must catch the same messages, by the same rule. The only
-difference allowed: 2.0's rules never delete permanently."""
+Gmail Spam. They must catch the same messages, by the same rule. Allow for 3.0's
+protected ambiguous headers, dotless domains and Trash-only user rules."""
+# Change log: v3.0.0 (2026-12-31) Check intentional differences in header and deletion handling.
 import base64
 import itertools
 import json
@@ -86,9 +87,17 @@ class SameAs116(pretend.Case):
             config = {"spam_domain_perm_delete": forever, "rules": RULES}
             old, old_log = self.old_run(spam, config)
             new = self.server("gmail", spam)
+            original = list(new.folders[new.spam])
             self.config(RULES, kinds=["gmail"], spam_domain_perm_delete=forever)
             before = len(self.records())
             self.assertTrue(sweep.run())
+            # 3.0 intentionally protects malformed and empty From headers, even
+            # when a subject would have matched in 1.1.6. Keep all other comparisons.
+            protected = {m.uid for m, raw in zip(original, spam)
+                         if b"From: bad <good.com>;" in raw or b"From: \r\n" in raw}
+            self.assertEqual(len(protected), 10)
+            self.assertTrue(protected.issubset({m.uid for m in new.folders[new.spam]}))
+            old_log = [r for r in old_log if int(r["uid"]) not in protected]
             new_log = self.records()[before:]
             self.assertEqual([(r["uid"], r["matched_rule"]) for r in old_log],
                              [(r["uid"], r["matched_rule"]) for r in new_log])
@@ -97,9 +106,10 @@ class SameAs116(pretend.Case):
                     self.assertTrue({"subject", "from"}.isdisjoint(now))
                 else:
                     self.assertEqual((was["from"], was["subject"]), (now["from"], now["subject"]))
-            self.assertEqual([m.raw for m in old.folders[old.spam]], [m.raw for m in new.folders[new.spam]])
+            self.assertEqual([m.raw for m in old.folders[old.spam] if m.uid not in protected],
+                             [m.raw for m in new.folders[new.spam] if m.uid not in protected])
             for was, now in zip(old_log, new_log):
                 self.assertEqual(now["deletion_type"], was["deletion_type"] if was["matched_rule"] == "Spam Domain" and "@nodots" not in was["from"] else "trash")
             caught = {r["matched_rule"] for r in old_log}
             self.assertEqual(caught, {"prize", "forever", "deep", "alias", "link", "Spam Domain"})
-            sys.__stderr__.write(f"\n{len(spam)} messages: both versions caught the same {len(old_log)}, left the same {len(spam) - len(old_log)}\n")
+            sys.__stderr__.write(f"\n{len(spam)} messages: {len(old_log)} common catches, {len(protected)} protected header cases\n")

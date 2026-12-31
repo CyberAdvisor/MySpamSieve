@@ -21,6 +21,9 @@ caught in the digest; false gives only a count.
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Expose rule outcomes during the existing first-match check.
+  - v3.0.0 (2026-12-31): Apply the same display-name checks to raw address conditions.
+  - v3.0.0 (2026-12-30): Use validated header mailboxes for rules and exceptions.
   - v3.0.0 (2026-12-30): Match parsed addresses and clean subjects, and distinguish rule exceptions.
   - v2.0.0 (2026-12-17): New file. Rule checking moved here from common.py. Added several
     conditions, exceptions and plain matches. Rules only use Trash. A rule
@@ -32,8 +35,7 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from common import clean_subject, one_line
-from email.headerregistry import HeaderRegistry
+from common import clean_subject, one_line, parse_mailboxes
 
 
 class Ambiguous(ValueError):
@@ -44,16 +46,14 @@ class Ambiguous(ValueError):
 class Address:
     target: str
 
-    def search(self, text):
+    def search(self, text, field):
         if not text:
             return False
-        try:
-            header = HeaderRegistry()("To", re.sub(r"\r?\n[ \t]+", " ", text))
-            if header.defects or not header.addresses or any(not a.domain or not a.username for a in header.addresses):
-                raise Ambiguous()
-            return any(a.addr_spec.casefold() == self.target for a in header.addresses)
-        except Exception as error:
-            raise Ambiguous() from error
+        addresses = parse_mailboxes(field, text)
+        if addresses is None:
+            raise Ambiguous()
+        return any(address.casefold() == self.target for address in addresses)
+
 
 FIELDS = ("subject", "from", "to", "body")
 KINDS = ("regex", "contains", "is", "address")
@@ -171,7 +171,9 @@ def evaluate(rule: Rule, fields: dict) -> str:
         # Long headers arrive split over lines, and spammers add odd spaces and
         # hidden characters, so look at the header as it's shown as well.
         if isinstance(pattern, Address):
-            return pattern.search(text)
+            if "addresses" in fields:
+                return any(a.casefold() == pattern.target for a in fields["addresses"][field])
+            return pattern.search(text, field)
         if field == "subject":
             return pattern.search(text) or pattern.search(clean_subject(text)) or pattern.search(one_line(text))
         return pattern.search(text) or (field != "body" and pattern.search(one_line(text)))
@@ -187,7 +189,8 @@ def matches(rule: Rule, fields: dict) -> bool:
     return evaluate(rule, fields) == "matched"
 
 
-def first_match(fields: dict, ready: list[Rule], too_slow: Optional[Callable[[Rule], None]] = None) -> Optional[Rule]:
+def first_match(fields: dict, ready: list[Rule], too_slow: Optional[Callable[[Rule], None]] = None,
+                outcomes: Optional[set] = None) -> Optional[Rule]:
     """Return the first rule that matches, or None.
 
     A badly made pattern can take hours on an unlucky message. Such a rule is
@@ -205,14 +208,16 @@ def first_match(fields: dict, ready: list[Rule], too_slow: Optional[Callable[[Ru
         for rule in list(ready):
             try:
                 signal.setitimer(signal.ITIMER_REAL, SLOW_SECONDS)
-                found = matches(rule, fields)
+                outcome = evaluate(rule, fields)
                 signal.setitimer(signal.ITIMER_REAL, 0)
             except _Slow:
                 ready.remove(rule)
                 if too_slow:
                     too_slow(rule)
                 continue
-            if found:
+            if outcomes is not None:
+                outcomes.add(outcome)
+            if outcome == "matched":
                 return rule
         return None
     finally:

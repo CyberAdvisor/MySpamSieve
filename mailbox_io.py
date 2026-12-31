@@ -20,6 +20,8 @@ app had marked as deleted.
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Recheck only the sender for domain actions, retaining full message verification.
+  - v3.0.0 (2026-12-30): Verify new Trash UIDs and reconcile interrupted iCloud moves.
   - v3.0.0 (2026-12-30): Handle early IDLE notifications and verify message changes.
   - v2.2.0 (2026-12-29): Can wait for mail to arrive (IDLE). A refused password has an error
     of its own.
@@ -38,6 +40,7 @@ import time
 from typing import Optional
 
 import accounts
+import common
 from accounts import PASSWORD_PAGES, Account
 from common import UserFacingError
 
@@ -244,10 +247,6 @@ def _own_part(data, uid: int) -> Optional[bytes]:
     return None
 
 
-def _digest(raw: bytes) -> bytes:
-    return hashlib.sha256(raw).digest()
-
-
 class Mailbox:
     """One signed-in account, with its Spam folder open."""
 
@@ -266,6 +265,15 @@ class Mailbox:
         imap.kind, imap.may_delete, imap.spam, imap.trash = account.kind, may_delete, self.spam, self.trash
         self.validity = None
         self._open_spam()
+        self.moves = {}
+        self.intent = {"check": "hand", "matched_rule": "Trashed by you"}
+        if may_delete and account.kind == "icloud":
+            scope = "\0".join((account.address, self.spam, self.validity))
+            self.move_key = hashlib.sha256(scope.encode()).hexdigest()
+            saved = common.load_state(strict=True).get("icloud_moves", {})
+            self.moves = saved.get(self.move_key, {}) if isinstance(saved, dict) else None
+            if not isinstance(self.moves, dict):
+                raise UserFacingError("Incomplete iCloud move records are unreadable. Check Junk and Trash.")
 
     def _open(self, name: str, look_only: bool) -> str:
         _ok(self.imap.select(quote(name), readonly=look_only), f"open the folder {name}")
@@ -354,6 +362,12 @@ class Mailbox:
 
     def change(self, uid, raw, permanent=False):
         """Confirm the target immediately before mutation and its departure afterwards."""
+        msg = common.parse_message(raw)
+        if self.intent["check"] == "domain":
+            if not common.sender_address(msg):
+                raise UserFacingError("The sender is ambiguous. The message was left untouched.")
+        elif common.header_addresses(msg) is None:
+            raise UserFacingError("The From or To header is ambiguous. The message was left untouched.")
         if self.read(uid) != raw:
             raise Gone()
         try:
@@ -367,7 +381,11 @@ class Mailbox:
                 raise Unconfirmed("Could not check the result.") from error
             if any(found):
                 raise Unconfirmed("The target remains in its folder.")
-        except (imaplib.IMAP4.abort, EOFError, OSError, Unconfirmed) as error:
+            if str(uid) in self.moves:
+                self._remember(uid, None)
+        except (imaplib.IMAP4.abort, EOFError, OSError, common.Busy, Unconfirmed) as error:
+            if self.account.kind == "icloud" and not permanent:
+                raise self._uncertain(uid) from error
             raise Unconfirmed(f"Unconfirmed action in {self.account.folder} on message {uid}. "
                               "Check Spam or Junk and Trash before retrying.") from error
 
@@ -386,10 +404,18 @@ class Mailbox:
             raise CannotDelete("iCloud isn't showing its Trash folder (Deleted Messages), so nothing was moved out of iCloud "
                               "Junk. Delete any message in iCloud Mail, which makes the folder.")
         self._check_can_remove()
-        # Before the copy, because a copy keeps the marks: Trash is only ever opened to look.
-        _ok(self.imap.uid("STORE", str(uid), "+FLAGS", SEEN), "mark a message as read")
-        self._copy_to_trash(uid, raw)
-        self._remove(uid)
+        try:
+            target = self._copy_to_trash(uid, raw)
+            if self.read(uid) != raw:
+                raise Unconfirmed("Source changed during verification.")
+            self._remember(uid, dict(self.moves[str(uid)], target=target, removing=True, intent=self.intent))
+            self._remove(uid)
+        except (imaplib.IMAP4.error, common.UserFacingError) as error:
+            raise self._uncertain(uid) from error
+
+    def _uncertain(self, uid):
+        return Unconfirmed(f"Unconfirmed action in Junk on message {uid}. The iCloud Trash move couldn't be confirmed. "
+                           "The next sweep will check both folders before retrying.")
 
     def delete_forever(self, uid: int) -> None:
         """IRREVERSIBLE: there's no copy in Trash."""
@@ -401,32 +427,129 @@ class Mailbox:
             raise CannotDelete(f"{self.account.label} isn't offering a way to remove a single message, so nothing was deleted "
                               f"from {self.account.folder}. The next run tries again.")
 
-    def _copy_to_trash(self, uid: int, raw: bytes) -> None:
-        """Put a copy in Trash, and see for certain that it's there. Leaves
-        the Spam folder open."""
-        _ok(self.imap.uid("COPY", str(uid), quote(self.trash)), "copy a message to Trash")
-        said = self.imap.response("COPYUID")[1]
-        told = re.fullmatch(rb"\d+ \d+ (\d+)", (said and said[-1]) or b"")
-        # iCloud adds one line ending to the end of a copied message.
-        wanted = {_digest(raw), _digest(raw + b"\r\n")}
-        there = False
+    def _remember(self, uid, entry):
+        """The run lock serializes moves. Commit recovery data before changing mail."""
+        updated = dict(self.moves)
+        if entry is None:
+            updated.pop(str(uid), None)
+        else:
+            updated[str(uid)] = entry
+        with common.edit_state() as state:
+            moves = state.setdefault("icloud_moves", {})
+            if updated:
+                moves[self.move_key] = updated
+            else:
+                moves.pop(self.move_key, None)
+        self.moves = updated
+
+    @contextlib.contextmanager
+    def _trash_view(self, entry=None):
+        validity = self._open(self.trash, look_only=True)
         try:
-            for wait in TRASH_WAITS:  # the copy can take a moment to show
-                time.sleep(wait)
-                self._open(self.trash, look_only=True)
-                # If the server didn't say which is the copy, look at the newest.
-                likely = [int(told.group(1))] if told else sorted(self.uids(), reverse=True)[:5]
-                there = any(_digest(self.read(u) or b"") in wanted for u in likely)
-                if there:
-                    break
+            if entry is not None and (entry["trash"] != self.trash or entry["validity"] != validity):
+                raise Unconfirmed("Trash changed or was renumbered.")
+            yield validity
         finally:
             self._open_spam()
-        if there:
-            return
-        if self.read(uid) is None:
+
+    def _trash_ids(self):
+        # A missing SEARCH response is safe only for an actually empty folder.
+        exists = self.imap.response("EXISTS")[1][-1]
+        ids = self.uids()
+        if exists is None or not exists.isdigit() or len(set(ids)) != int(exists):
+            raise Unconfirmed("Incomplete Trash listing.")
+        return ids
+
+    def _find_copy(self, entry, raw):
+        with self._trash_view(entry):
+            target = entry.get("target")
+            if target is not None:
+                candidates = [target]
+            else:
+                candidates = [n for n in self._trash_ids() if n >= entry["first"]]
+            if candidates and entry.get("bad_receipt"):
+                raise Unconfirmed("The server returned a conflicting copy receipt.")
+            found = None
+            for n in candidates:
+                if n < entry["first"]:
+                    raise Unconfirmed("The copy predates this move.")
+                content = self.read(n)
+                if content is None:
+                    if n in self._trash_ids():
+                        raise Unconfirmed("Could not read the Trash copy.")
+                    continue
+                if content in (raw, raw + b"\r\n"):
+                    if found is not None:
+                        raise Unconfirmed("Multiple possible copies.")
+                    found = n
+                elif target is not None:
+                    raise Unconfirmed("The copy changed.")
+            if target is None and candidates and found is None:
+                raise Unconfirmed("New Trash mail could not be matched to this move.")
+            return found
+
+    def _copy_to_trash(self, uid: int, raw: bytes) -> int:
+        """Only a new matching UID in the same Trash numbering can authorize removal."""
+        entry = self.moves.get(str(uid))
+        mark = self.mark(uid, raw)
+        if entry is not None:
+            if entry["mark"] != mark:
+                raise Unconfirmed("The original changed.")
+            target = self._find_copy(entry, raw)
+            if target is not None:
+                return target
+
+        with self._trash_view() as validity:
+            # UIDNEXT avoids listing a large Trash on servers that provide it.
+            next_uid = self.imap.response("UIDNEXT")[1][-1]
+            first = int(next_uid) if next_uid and next_uid.isdigit() else max(self._trash_ids(), default=0) + 1
+            if first < 1:
+                raise Unconfirmed("Invalid Trash numbering.")
+        if self.read(uid) != raw:
             raise Gone()
-        raise CannotDelete("A copy put in iCloud's Trash couldn't be confirmed, so the message was left in iCloud Junk and "
-                           "nothing more was moved there. Try again later. If this carries on, report it.")
+        entry = dict(mark=mark, trash=self.trash, validity=validity, first=first, intent=self.intent)
+        self._remember(uid, entry)
+        _ok(self.imap.uid("STORE", str(uid), "+FLAGS", SEEN), "mark a message as read")
+        self.imap.response("COPYUID")
+        _ok(self.imap.uid("COPY", str(uid), quote(self.trash)), "copy a message to Trash")
+        said = self.imap.response("COPYUID")[1]
+        if said and said[-1] is not None:
+            told = re.fullmatch(rb"(\d+) (\d+) (\d+)", said[-1])
+            if not told or told[1].decode() != validity or int(told[2]) != uid or int(told[3]) < first:
+                self._remember(uid, dict(entry, bad_receipt=True))
+                raise Unconfirmed("The copy receipt did not match.")
+            entry["target"] = int(told[3])
+            self._remember(uid, entry)
+        for wait in TRASH_WAITS:
+            time.sleep(wait)
+            target = self._find_copy(entry, raw)
+            if target is not None:
+                return target
+        raise Unconfirmed("No new matching copy.")
+
+    def completed_copy(self, uid):
+        """A disconnect after UID EXPUNGE can hide a successful move."""
+        entry = self.moves[str(uid)]
+        try:
+            if self.read(uid) is not None or any(_ok(self.imap.uid("SEARCH", "UID", str(uid)), "confirm removal")):
+                raise Unconfirmed("Junk listing changed.")
+            if not entry.get("removing"):
+                # Already gone before we attempted removal. Never claim it.
+                self._remember(uid, None)
+                return None
+            with self._trash_view(entry):
+                data = self.read(entry["target"])
+                if data is None:
+                    raise Unconfirmed("Missing copy.")
+                for raw in (data, data[:-2] if data.endswith(b"\r\n") else data):
+                    if self.mark(uid, raw) == entry["mark"]:
+                        break
+                else:
+                    raise Unconfirmed("Mismatched copy.")
+            self._remember(uid, None)
+            return raw, entry["intent"]
+        except (imaplib.IMAP4.error, EOFError, OSError, common.UserFacingError) as error:
+            raise self._uncertain(uid) from error
 
     def _remove(self, uid: int) -> None:
         """Remove this one message for good. A plain EXPUNGE would also remove

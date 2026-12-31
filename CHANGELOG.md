@@ -4,19 +4,36 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
-## [3.0.0] — Unreleased
+## [3.0.0] — 2026-12-31
 
-- Added a weekly GoatCounter usage count with the app name and version. It defaults to on, waits at least a day and can be switched off in [Settings](README.md#usage-reporting).
-- Completed a full review of the application and fixed bugs affecting mail monitoring, rule matching, message removal, settings recovery and digest delivery.
-- Home, Rules and Settings stay in one vertical column at every window width.
-- Added support email drafts, issue reporting from Home and direct opening in the mail app. Subjects contain only the app name and message type. Users send from their own mail app.
-- Added privacy-safe diagnostic summaries and a separate record of the last successful sweep.
-- Added per-account monitoring status, automatic 15-minute fallback for refused IDLE, immediate arrival handling and cancellation of queued automatic work. Daily and manual checks remain available.
-- Restricted permanent deletion to confirmed nonexistent dotted domains with permission. Recovery disables permanent deletion and preserves damaged settings separately. Manual actions recheck the current account and target.
-- Improved address matching, subject cleanup and exceptions. Rules keep their history through renaming. Try it reports coverage, exceptions and unreadable messages.
-- Digests lead with problems and newly reported mail. Daily delivery remains the default, with optional attention-only delivery and weekly confirmation. Only enabled accounts can send to the single validated recipient.
-- Added monthly workload summaries and 30-day rule counts. Only verified removals count. New domain removal logs omit subject and sender.
-- Before updating, read [Updating to 3.0](README.md#updating-to-30) for migration, the first recheck and recovery.
+This release includes a full application review and bug fixes for mail monitoring, rule matching, message removal, settings recovery and digest delivery.
+
+### Home and monitoring
+
+- Home shows why each message stayed in Spam or Junk. **Problems since the last digest** lists operational issues.
+- Home, Rules and Settings stay stacked vertically at every window width. Home shows each account’s last successful check and flags overdue checks.
+- If a server rejects real-time monitoring, My Spam Sieve checks every 15 minutes and retries the connection. Switching off automatic sweeping cancels pending automatic checks. Daily and manual sweeps remain available.
+- The monthly summary shows how much mail still needs review. Each rule shows its last 30 days of catches alongside its lifetime total.
+
+### Mail safety and rules
+
+- The sender’s domain is checked first. A missing or ambiguous sender leaves the message untouched. An unclear recipient blocks rule actions and manual moves.
+- Dotless domains always go to Trash. Only confirmed nonexistent dotted domains qualify for permanent deletion when you enable it. Switching it off takes effect immediately. Switching it on takes effect at the next sweep.
+- My Spam Sieve verifies a new matching copy in iCloud Trash before removing the original from Junk. It checks interrupted moves before retrying and counts only confirmed actions.
+- Address conditions use the email addresses in From and To. Renaming a rule preserves its history. **Try it** reports matches, exceptions, unevaluated messages and how much mail was tested.
+- Home, rule previews and the digest hide emoji, invisible characters and decorative symbols in displayed subjects and names. Email addresses remain intact. Subject rules and exceptions check both original and cleaned text.
+
+### Digest, privacy and recovery
+
+- Digests highlight problems and new messages, then summarize previously reported mail. Daily delivery remains the default. You can choose attention-only delivery with a weekly confirmation.
+- Only enabled accounts can send to the single validated recipient. If delivery fails, unreported activity stays on your Mac.
+- New records for nonexistent-domain removals omit the sender and subject. Support requests open as email drafts with limited diagnostics for you to review and send.
+- Weekly usage reporting is on by default. The first successful sweep starts a wait of at least 24 hours. You can [switch reporting off](README.md#usage-reporting) at any time.
+- Settings recovery preserves each damaged file separately and switches off permanent deletion and usage reporting.
+
+### Updating
+
+Read [Updating to 3.0](README.md#updating-to-30) before installing. Back up your installation and check the permanent deletion setting. Opening the updated panel starts a sweep and rechecks existing mail.
 
 ## [2.2.0] — 2026-12-29
 

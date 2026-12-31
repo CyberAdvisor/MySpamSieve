@@ -16,6 +16,7 @@ import sweep
 import sweeper
 
 
+# Change log: v3.0.0 (2026-12-31) Cover domain-first checks, iCloud recovery, display cleanup and Home explanations.
 # Change log: v3.0.0 (2026-12-30) Support diagnostics and sweep history.
 class Support(pretend.Case):
     def test_private_data_stays_out_of_diagnostics(self):
@@ -454,3 +455,403 @@ class Upgrade(pretend.Case):
         item = rule("Offer", "subject", "deal")
         item["except"] = [rule("Skip", "from", "other@example.test", "address")]
         self.assertEqual(rules.evaluate(rules.compile_rule(item), {"subject": "deal", "from": "Other <broken"}), "unknown")
+
+
+class MailSafety(pretend.Case):
+    def test_ambiguous_senders_are_never_actionable(self):
+        raw = [
+            message("a@gone-test.example", extra="From: b@shop.example\r\n"),
+            message("a@gone-test.example, b@shop.example"),
+            message("a@gone-test.example, b@shop.example", extra="Sender: agent@shop.example\r\n"),
+            message("a@nodots", extra="From: friend@example.test\r\n"),
+            message("Someone <broken"),
+            message("one@example.test <a@gone-test.example>"),
+            message("one@example.test, Two <a@gone-test.example>"),
+            message("First <one@example.test> <a@gone-test.example>"),
+            message(sender=""),
+        ]
+        servers = [self.server(kind, raw) for kind in ("gmail", "icloud")]
+        item = rule("Greeting", "subject", "hello")
+        item["except"] = [rule("Skip", "to", "friend@example.test", "address")]
+        config = self.config([item], spam_domain_perm_delete=True)
+        with mock.patch.object(sweep, "domain_status", side_effect=AssertionError):
+            self.assertTrue(sweep.run())
+        for account in accounts.load_accounts(config)[0]:
+            listed = digest.list_remaining(account)["mail"][0]
+            self.assertEqual(rules.evaluate(rules.compile_rule(item), listed), "unknown")
+            with mock.patch.object(panel.work, "find", return_value=(account, listed)), mock.patch.object(panel.work, "read_mail"):
+                with self.assertRaisesRegex(common.UserFacingError, "ambiguous"):
+                    panel.trash({"id": listed["mark"]})
+        for s in servers:
+            self.assertEqual([m.raw for m in s.folders[s.spam]], raw)
+            self.assertFalse(any(c.startswith(("UID STORE", "UID COPY", "UID EXPUNGE")) for c in s.log))
+        self.assertFalse(self.records())
+
+    def test_valid_recipients_and_encoded_name(self):
+        item = rule("Greeting", "subject", "hello")
+        item["except"] = [rule("Skip", "to", "friend@example.test", "address")]
+        protected = message(to="a@shop.example,\r\n Friend <friend@example.test>")
+        blind = message().replace(b"To: me@icloud.example\r\n", b"")
+        encoded = message(sender="=?UTF-8?Q?Alias=2C_Ph.D.?= <real@shop.example>")
+        s = self.server("gmail", [protected, blind, encoded])
+        fields = common.extract_fields(common.parse_message(encoded))
+        self.assertTrue(rules.matches(rules.compile_rule(rule("Real", "from", "real@shop.example", "address")), fields))
+        self.config([item])
+        self.assertTrue(sweep.run())
+        self.assertEqual([m.raw for m in s.folders[s.spam]], [protected])
+
+    def setup_move(self):
+        self.raw = message(subject="private offer")
+        self.s = self.server("icloud", [self.raw])
+        self.config([rule("Deal", "subject", "offer")])
+        return self.s
+
+    def finished(self, copies=1):
+        s = self.s
+        self.assertTrue(sweep.run(new_only=True), self.problems())
+        self.assertTrue(sweep.run())
+        self.assertFalse(s.folders[s.spam])
+        self.assertEqual(len(s.folders[s.trash]), 1)
+        self.assertEqual(sum(c.startswith("UID COPY") for c in s.log), copies)
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(self.saved_config()["rules"][0]["total_hits"], 1)
+        self.assertEqual(panel.state()["rules"][0]["recent"], 1)
+        self.assertFalse(common.load_state().get("icloud_moves"))
+
+    def test_identical_old_copy_is_not_confirmation(self):
+        s = self.setup_move()
+        s.says_copyuid = False
+        s.add(s.trash, self.raw + b"\r\n")
+        s.lose_copies = True
+        self.assertFalse(sweep.run())
+        self.assertFalse(self.records())
+        self.assertEqual(len(s.folders[s.spam]), 1)
+        self.assertFalse(any(c.startswith("UID EXPUNGE") for c in s.log))
+        self.assertTrue(any("Unconfirmed action" in p["text"] for p in panel.state()["problems"]))
+        digest.run()
+        self.assertIn("Unconfirmed actions: 1", self.post.sent[-1][1].get_content())
+        s.lose_copies = False
+        self.assertTrue(sweep.run())
+        self.assertEqual(len(s.folders[s.trash]), 2)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_interrupted_copy(self):
+        s = self.setup_move()
+        s.add(s.trash, self.raw)
+        s.fault = ("^UID COPY", "after")
+        self.assertFalse(sweep.run())
+        self.assertFalse(self.records())
+        self.assertNotIn("private offer", json.dumps(common.load_state()["icloud_moves"]))
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertEqual(len(s.folders[s.trash]), 2)
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(sum(c.startswith("UID COPY") for c in s.log), 1)
+
+    def test_no_copy_before_disconnect(self):
+        self.setup_move().fault = ("^UID COPY", "before")
+        self.assertFalse(sweep.run())
+        self.finished(copies=2)
+
+    def test_refused_removal(self):
+        self.setup_move().fault = ("^UID EXPUNGE", "no")
+        self.assertFalse(sweep.run())
+        self.assertIn("Unconfirmed action", self.problems())
+        self.assertFalse(self.records())
+        self.finished()
+
+    def test_disconnect_after_removal(self):
+        self.setup_move().fault = ("^UID EXPUNGE", "after")
+        self.assertFalse(sweep.run())
+        self.assertFalse(self.records())
+        self.finished()
+
+    def test_modified_copy_blocks_retry(self):
+        s = self.setup_move()
+        s.fault = ("^UID EXPUNGE", "no")
+        self.assertFalse(sweep.run())
+        s.folders[s.trash][0].raw = message(subject="different")
+        self.assertFalse(sweep.run())
+        self.assertEqual(len(s.folders[s.spam]), 1)
+        self.assertEqual(len(s.folders[s.trash]), 1)
+        self.assertFalse(self.records())
+
+    def test_missing_copy_replaced(self):
+        s = self.setup_move()
+        s.fault = ("^UID EXPUNGE", "no")
+        self.assertFalse(sweep.run())
+        s.folders[s.trash].clear()
+        self.finished(copies=2)
+
+    def test_manual_interruption_reconciled_by_sweep(self):
+        s = self.server("icloud", [message()])
+        account = accounts.load_accounts(self.config())[0][0]
+        listed = digest.list_remaining(account)["mail"][0]
+        s.fault = ("^UID COPY", "after")
+        with mock.patch.object(panel.work, "find", return_value=(account, listed)), mock.patch.object(panel.work, "read_mail"):
+            with self.assertRaises(mailbox_io.Unconfirmed):
+                panel.trash({"id": listed["mark"]})
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertEqual([r["check"] for r in self.records()], ["hand"])
+        self.assertEqual(len(s.folders[s.trash]), 1)
+        self.assertFalse(s.folders[s.spam])
+
+    def test_distinct_trash_numbering_and_uidnext(self):
+        s = self.setup_move()
+        s.tell_next, s.trash_validity = True, 22
+        s.add(s.trash, self.raw)
+        self.assertTrue(sweep.run(), self.problems())
+        self.assertEqual(len(s.folders[s.trash]), 2)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_trash_renumbered_during_retry(self):
+        s = self.setup_move()
+        s.fault = ("^UID EXPUNGE", "no")
+        self.assertFalse(sweep.run())
+        s.trash_validity = 91
+        self.assertFalse(sweep.run())
+        self.assertEqual(len(s.folders[s.spam]), 1)
+        self.assertEqual(len(s.folders[s.trash]), 1)
+        self.assertFalse(self.records())
+
+    def test_multiple_possible_copies_are_uncertain(self):
+        s = self.setup_move()
+        s.fault = ("^UID COPY", "after")
+        self.assertFalse(sweep.run())
+        s.add(s.trash, self.raw)
+        self.assertFalse(sweep.run())
+        self.assertEqual(len(s.folders[s.spam]), 1)
+        self.assertEqual(len(s.folders[s.trash]), 2)
+        self.assertFalse(self.records())
+
+    def test_no_copy_without_saved_recovery_record(self):
+        s = self.setup_move()
+        with mock.patch.object(mailbox_io.Mailbox, "_remember", side_effect=OSError):
+            self.assertFalse(sweep.run())
+        self.assertFalse(any(c.startswith(("UID STORE", "UID COPY", "UID EXPUNGE")) for c in s.log))
+        self.assertFalse(self.records())
+
+
+class DisplayNamePunctuation(pretend.Case):
+    def test_clear_mailboxes_allow_punctuation(self):
+        for name in ("Dr. Alex Smith", "A.B. Jones", "Example.Co", "Sales Inc.", "O'Neil-Smith", '"Jones, A."'):
+            with self.subTest(name=name):
+                sender = name + " <staff@shop.example>"
+                to = "Dr. A. <friend@example.test>, Support.Team <team@example.test>"
+                fields = common.extract_fields(common.parse_message(message(sender, to=to)))
+                self.assertEqual(fields["addresses"], {"from": ["staff@shop.example"],
+                                                       "to": ["friend@example.test", "team@example.test"]})
+                item = rule("Team", "from", "staff@shop.example", "address")
+                for source in (fields, {"from": sender, "to": to}):
+                    self.assertEqual(rules.evaluate(rules.compile_rule(item), source), "matched")
+                item["except"] = [rule("Skip", "to", "team@example.test", "address")]
+                self.assertEqual(rules.evaluate(rules.compile_rule(item), fields), "excluded")
+
+    def test_subject_domain_and_exception(self):
+        protected = message("Dr. Pat <staff@shop.example>", to="A. Jones <friend@example.test>")
+        spam = [message("Sales.Team <staff@shop.example>"), protected,
+                message("Dr. Pat <staff@gone-test.example>")]
+        servers = [self.server(kind, spam) for kind in ("gmail", "icloud")]
+        item = rule("Greeting", "subject", "hello")
+        item["except"] = [rule("Skip", "to", "friend@example.test", "address")]
+        self.config([item], spam_domain_perm_delete=False)
+        self.assertTrue(sweep.run())
+        for s in servers:
+            self.assertEqual([m.raw for m in s.folders[s.spam]], [protected])
+            self.assertEqual(len(s.folders[s.trash]), 2)
+        self.assertEqual([r["check"] for r in self.records()], ["rule", "domain"] * 2)
+        self.assertFalse(self.problems())
+
+    def test_period_never_excuses_ambiguous_sender(self):
+        name = "Dr. Pat <staff@gone-test.example>"
+        spam = [message(name, extra="From: second@example.test\r\n"),
+                message(name + ", second@example.test"),
+                message("Dr. Pat <bad..address@gone-test.example>"),
+                message("Dr. Pat <bad.@gone-test.example>"),
+                message("Dr. Pat <bad@@gone-test.example>")]
+        s = self.server("gmail", spam)
+        self.config([rule("Greeting", "subject", "hello")], spam_domain_perm_delete=True)
+        with mock.patch.object(sweep, "domain_status", side_effect=AssertionError):
+            self.assertTrue(sweep.run())
+        self.assertEqual([m.raw for m in s.folders[s.spam]], spam)
+        self.assertFalse(self.records())
+        self.assertFalse(any(c.startswith(("UID STORE", "UID COPY", "UID EXPUNGE")) for c in s.log))
+
+
+class SenderDomainFirst(pretend.Case):
+    def test_domain_actions_skip_recipient_and_rule_processing(self):
+        spam = [message("[Notice] <a@gone-test.example>", extra="To: other@example.test\r\n"),
+                message('"Alias@shop.example" <a@nodots>', to="A. Jones <broken")]
+        servers = [self.server(kind, spam) for kind in ("gmail", "icloud")]
+        self.config([rule("Greeting", "subject", "hello")], spam_domain_perm_delete=True)
+        with mock.patch.object(sweep, "extract_fields", side_effect=AssertionError("too early")), \
+                mock.patch.object(common, "header_addresses", side_effect=AssertionError("recipient parsed")), \
+                mock.patch.object(sweep, "first_match", side_effect=AssertionError("rules called")):
+            self.assertTrue(sweep.run())
+        for s in servers:
+            self.assertFalse(s.folders[s.spam])
+            self.assertEqual(len(s.folders[s.trash]), 1)
+            self.assertTrue(s.folders[s.trash][0].raw.startswith(spam[1]))
+        self.assertEqual([r["deletion_type"] for r in self.records()], ["permanent", "trash"] * 2)
+        self.assertTrue(all(r["check"] == "domain" and "from" not in r and "subject" not in r for r in self.records()))
+
+    def test_unknown_domain_retried_despite_ambiguous_recipient(self):
+        s = self.server("gmail", [message("a@gone-test.example", to="A. Jones <broken")])
+        self.config([rule("Greeting", "subject", "hello")])
+        with mock.patch.object(sweep, "domain_status", return_value="unknown") as lookup:
+            self.assertTrue(sweep.run(new_only=True))
+            lookup.assert_called_once()
+        self.assertFalse(self.records())
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertEqual(len(s.folders[s.trash]), 1)
+        self.assertEqual([r["check"] for r in self.records()], ["domain"])
+
+    def test_registered_domain_still_protects_recipient_exceptions(self):
+        spam = [message('"a@gone-bait.example" <real@shop.example>', extra="To: friend@example.test\r\n"),
+                message("Dr. Alex <real@shop.example>", to="A. Jones <friend@example.test>, bad..address@example.test")]
+        s = self.server("gmail", spam)
+        item = rule("Greeting", "subject", "hello")
+        item["except"] = [rule("Skip", "to", "friend@example.test", "address")]
+        config = self.config([item], spam_domain_perm_delete=True)
+        with mock.patch.object(sweep, "check_domain_registration", return_value="registered") as lookup:
+            self.assertTrue(sweep.run())
+            self.assertEqual(lookup.call_args_list, [mock.call("shop.example")] * 2)
+        self.assertEqual(len(s.folders[s.spam]), 2)
+        self.assertFalse(self.records())
+        account = accounts.load_accounts(config)[0][0]
+        listed = digest.list_remaining(account)["mail"][0]
+        with mock.patch.object(panel.work, "find", return_value=(account, listed)), mock.patch.object(panel.work, "read_mail"):
+            with self.assertRaisesRegex(common.UserFacingError, "ambiguous"):
+                panel.trash({"id": listed["mark"]})
+        self.assertFalse(s.folders[s.trash])
+
+
+class DisplayCleanup(pretend.Case):
+    def test_only_displayed_text_changes(self):
+        item = {"from": "★ Café\u200b Sol 🍆 <offers+news@example.com>",
+                "to": "✦ Dr. A. Jones ➤ <alex.jones@example.org>",
+                "subject": "Your ✦ week★end\0 offer 🔥"}
+        self.assertEqual(common.display_subject(item["subject"]), "Your weekend offer")
+        self.assertEqual(common.display_names(item["from"]), "Café Sol <offers+news@example.com>")
+        self.assertEqual(common.display_names(item["to"]), "Dr. A. Jones <alex.jones@example.org>")
+        self.assertEqual(common.display_subject("🎁\u2060 ➤ ✦ ★"), "(no subject)")
+        self.assertEqual(common.display_subject("日本語 • café 25% €30 + £5"), "日本語 café 25% €30 + £5")
+        for field, pattern in (("subject", "week★end"), ("subject", "🔥"), ("from", "🍆"), ("to", "➤")):
+            condition = rule("Match", field, pattern)
+            self.assertTrue(rules.matches(rules.compile_rule(condition), item))
+            other = rule("Skip", "subject", "offer")
+            other["except"] = [condition]
+            self.assertEqual(rules.evaluate(rules.compile_rule(other), item), "excluded")
+        self.assertFalse(rules.matches(rules.compile_rule(rule("No new match", "subject", "weekend")), item))
+
+    def test_addresses_and_names(self):
+        for address in ('sales+books@example.test', 'a-b.o_neil@example.test', 'büro@bücher.example',
+                        '"a  b"@example.test', 'staff★@shop.example'):
+            self.assertEqual(common.display_names("✨ <" + address + ">"), "<" + address + ">")
+            self.assertEqual(common.display_names(address), address)
+            self.assertIn(address, common.display_names("N" * 250 + " <" + address + ">"))
+        self.assertEqual(common.display_subject("✦ Contact staff★@shop.example ➤"), "Contact staff★@shop.example")
+        self.assertEqual(common.display_names("⭐ Ana <a@x.test>, ⭐ Sam <b@y.test>"), "Ana <a@x.test>, Sam <b@y.test>")
+        self.assertEqual(common.display_names("★🍆"), "")
+        self.assertEqual(common.display_names('"🔥" <a@x.test>'), "<a@x.test>")
+
+    def test_home_preview_and_digest(self):
+        from email.header import Header
+        sender = Header("★ Café Sol 🍆", "utf-8").encode() + " <offers+news@example.com>"
+        subject = Header("Your ✦ weekend offer 🔥", "utf-8").encode()
+        self.server("gmail", [message(sender, subject)])
+        account = accounts.load_accounts(self.config())[0][0]
+        left = [digest.list_remaining(account)]
+        row = left[0]["mail"][0]
+        expected = {"from": "Café Sol <offers+news@example.com>", "subject": "Your weekend offer"}
+        with mock.patch.object(panel.work, "left", left), mock.patch.object(panel.work, "read_at", 1):
+            shown = panel._left()["folders"][0]["mail"][0]
+            self.assertEqual(shown, dict(expected, id=row["mark"], reason="No result yet. Choose Sweep now to check.",
+                                         address="offers+news@example.com"))
+            asked = {"rule": {"name": "Test", "all": [rule("Test", "subject", "weekend")], "except": []}}
+            with mock.patch.dict(os.environ, SIEVE_PLACE=pretend.PLACE, PYTHONPATH=os.path.join(pretend.SOURCE, "tests", "stand_ins")):
+                self.assertEqual(panel.try_rule(asked)["caught"], [expected])
+        common.append_log({"check": "hand", "account": "gmail", "deletion_type": "trash",
+                           "from": row["from"], "subject": row["subject"]})
+        self.assertEqual(panel._deleted(self.saved_config())[0]["mail"][0], dict(expected, account="Gmail", forever=False))
+        self.assertIn("🍆", self.records()[0]["from"])
+        self.assertIn("✦", row["subject"])
+        digest.run()
+        body = self.post.sent[-1][1].get_content()
+        self.assertEqual(body.count("From: Café Sol <offers+news@example.com> | Subject: Your weekend offer"), 2)
+        self.assertFalse(set("★🍆✦🔥").intersection(body))
+
+    def test_manual_confirmation_keeps_original_record(self):
+        from email.header import Header
+        subject = Header("★ Your offer ➤ 🔥", "utf-8").encode()
+        self.server("gmail", [message(subject=subject)])
+        account = accounts.load_accounts(self.config())[0][0]
+        item = digest.list_remaining(account)["mail"][0]
+        with mock.patch.object(panel.work, "find", return_value=(account, item)), mock.patch.object(panel.work, "gone"):
+            self.assertEqual(panel.trash({"id": item["mark"]}), "Moved “Your offer” to Trash.")
+        self.assertEqual(self.records()[0]["subject"], "★ Your offer ➤ 🔥")
+
+
+class SkipReasons(pretend.Case):
+    def rows(self):
+        found = accounts.load_accounts(self.saved_config())[0]
+        left = [digest.list_remaining(a) for a in found if a.enabled]
+        with mock.patch.object(panel.work, "left", left):
+            return {m["subject"]: m["reason"] for f in panel._left()["folders"] for m in f["mail"]}
+
+    def test_message_notices_stay_out_of_problems(self):
+        self.server("gmail", [message("a@shop.example, b@shop.example", "Two senders")])
+        self.server("icloud", [message(subject="Bad recipient", to="Alex <broken")])
+        self.config()
+        self.assertTrue(sweep.run())
+        self.assertEqual(self.rows(), {"Two senders": "The sender address was unclear.",
+                                       "Bad recipient": "The recipient list was unclear."})
+        for _ in range(2):
+            common.logger.warning("Message 103526 in Gmail Spam has an ambiguous From or To header and was left untouched.")
+            common.logger.error("Connection failed.")
+        before = self.problems()
+        self.assertIn("103526", before)
+        problems = panel.state()["problems"]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Connection failed.", problems[0]["text"])
+        self.assertEqual(before, self.problems())
+
+    def test_rule_decisions_survive_new_only_and_expire(self):
+        s = self.server("gmail", [message(subject="Private offer"), message(subject="News")])
+        offer = rule("Offers", "subject", "offer")
+        offer["except"] = [rule("Private", "subject", "private")]
+        self.config([offer])
+        self.assertTrue(sweep.run())
+        s.add(s.spam, message(subject="New"))
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertEqual(self.rows(), {"Private offer": "A rule exception kept this message.",
+                                       "News": "No rule matched.", "New": "No rule matched."})
+        with open(sweep.SEEN_PATH) as f:
+            saved = f.read()
+        self.assertNotIn("Private offer", saved)
+        self.assertNotIn("shop.example", saved)
+        s.folders[s.spam][1].raw = message(subject="Replacement")
+        self.assertIn("No result yet", self.rows()["Replacement"])
+        self.config([offer, rule("Later", "subject", "offer")])
+        self.assertIn("No result yet", self.rows()["Private offer"])
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertNotIn("Private offer", self.rows())
+        self.assertEqual(len(s.folders[s.trash]), 1)
+
+    def test_retry_and_old_cache(self):
+        self.server("icloud", [message()])
+        self.config()
+        with mock.patch.object(sweep, "domain_status", return_value="unknown"):
+            self.assertTrue(sweep.run())
+        self.assertIn("inconclusive", self.rows()["Hello"])
+        self.assertTrue(sweep.run(new_only=True))
+        self.assertEqual(self.rows()["Hello"], "No rules were enabled.")
+        with mock.patch.object(sweep, "load_seen", return_value={"icloud": {"uids": [1]}}):
+            self.assertIn("No result yet", self.rows()["Hello"])
+
+    def test_operational_failure_still_reported(self):
+        self.server("gmail", [message()])
+        self.config([rule("Greeting", "subject", "hello")])
+        with mock.patch.object(mailbox_io.Mailbox, "to_trash", return_value=None):
+            self.assertFalse(sweep.run())
+        self.assertEqual(self.rows()["Hello"], "Removal could not be confirmed.")
+        self.assertTrue(any("unconfirmed" in p["text"].lower() for p in panel.state()["problems"]))

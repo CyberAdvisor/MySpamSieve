@@ -13,6 +13,9 @@ Usage:
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Use the same mail name display as Home.
+  - v3.0.0 (2026-12-31): Preview domain actions before reading recipients or testing rules.
+  - v3.0.0 (2026-12-30): Reflect ambiguous header protection in diagnostics.
   - v3.0.0 (2026-12-30): Suppress domain details and clean subject displays.
   - v2.0.0 (2026-12-17): Covers both accounts and the new rules.
   - v1.1.0 (2026-12-12): Prints which folder is Spam (found by its \\Junk
@@ -33,7 +36,7 @@ import mailbox_io
 from accounts import load_accounts
 from common import extract_fields, get_bool_setting, load_config, parse_message, printable, run_safely
 from rules import compile_rules, first_match
-from common import display_subject
+from common import display_names, display_subject, sender_address
 from sweep import domain_status
 
 
@@ -83,18 +86,24 @@ def run(only: Optional[int] = None) -> None:
                 if raw is None:
                     continue
                 msg = parse_message(raw)
-                fields = extract_fields(msg)
-                status = domain_status(fields["from"])
-                rule = first_match(fields, rules, lambda r: print(f'    The rule "{r.name}" is too slow.'))
+                sender = sender_address(msg)
+                if not sender:
+                    print(f"    [{number}] Left alone because the sender is ambiguous.")
+                    continue
+                status = domain_status(sender)
                 if status in ("unregistered", "dotless"):
                     verdict = "deleted permanently: " if forever and status == "unregistered" else "moved to Trash: "
                     verdict += "the sender's domain doesn't exist"
                     print(f"    Would be:     {verdict}")
                     continue
-                else:
-                    verdict = f"moved to Trash by the rule {rule.name}" if rule else "left alone"
+                fields = extract_fields(msg)
+                if fields.get("unreadable"):
+                    print(f"    [{number}] Left alone because To is ambiguous.")
+                    continue
+                rule = first_match(fields, rules, lambda r: print(f'    The rule "{r.name}" is too slow.'))
+                verdict = f"moved to Trash by the rule {rule.name}" if rule else "left alone"
                 print(f"\n[{number}] {display_subject(fields['subject'])}")
-                print(f"    From:         {printable(fields['from'])}")
+                print(f"    From:         {display_names(fields['from'])}")
                 print(f"    Domain check: {status}")
                 print(f"    First rule:   {rule.name if rule else 'none'}")
                 print(f"    Would be:     {verdict}")

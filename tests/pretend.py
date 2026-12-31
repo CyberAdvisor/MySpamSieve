@@ -2,6 +2,7 @@
 iCloud were seen to behave. No test contacts a real account, the Keychain or
 DNS, and all run on a copy of the program in a temporary folder, so the real
 settings and logs are never touched."""
+# Change log: v3.0.0 (2026-12-31) Simulate Trash numbering and copy receipts.
 import atexit
 import contextlib
 import glob
@@ -66,6 +67,7 @@ class MailServer(socketserver.ThreadingTCPServer):
         self.kind, self.log, self.fault, self.always = kind, [], None, False
         self.password = PASSWORDS["me@gmail.example" if kind == "gmail" else "me@icloud.example"]
         self.login, self.refusal = None, "[AUTHENTICATIONFAILED] bad login"
+        self.tell_next, self.trash_validity = False, None
         self.validity, self.next, self.able = 7, 100, b" UIDPLUS IDLE" if kind == "icloud" else b" UIDPLUS IDLE MOVE X-GM-EXT-1"
         self.waiting, self.mute, self.hang_up = 0, False, 0  # connections in IDLE; says nothing in it; a new number drops them
         self.says_copyuid, self.spoil, self.lose_copies, self.chatty = True, None, False, True
@@ -160,7 +162,10 @@ class _Handler(socketserver.StreamRequestHandler):
             if w[1] not in s.folders:
                 return "NO no such folder"
             self.box, self.look = w[1], name == "EXAMINE"
-            out += [b"* %d EXISTS" % len(s.folders[self.box]), b"* OK [UIDVALIDITY %d] ok" % s.validity]
+            validity = s.trash_validity if self.box == s.trash and s.trash_validity else s.validity
+            out += [b"* %d EXISTS" % len(s.folders[self.box]), b"* OK [UIDVALIDITY %d] ok" % validity]
+            if s.tell_next:
+                out.append(b"* OK [UIDNEXT %d] ok" % (s.next + 3))
         elif name == "IDLE":
             return self.idle()
         elif name in ("CLOSE", "EXPUNGE"):
@@ -193,7 +198,7 @@ class _Handler(socketserver.StreamRequestHandler):
                         return "OK done"
                     raw = m.raw + b"\r\n"  # what iCloud was seen to do
                     new = s.add(w[3], s.spoil(raw) if s.spoil else raw, m.flags)
-                    return f"OK [COPYUID {s.validity} {m.uid} {new}] done" if s.says_copyuid else "OK done"
+                    return f"OK [COPYUID {s.trash_validity or s.validity} {m.uid} {new}] done" if s.says_copyuid else "OK done"
                 if what == "STORE" and "X-GM-LABELS" in w[3]:
                     if s.kind != "gmail":
                         return "BAD unknown"

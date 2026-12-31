@@ -1,4 +1,5 @@
 """Automatic sweeping, on pretend mail."""
+# Change log: v3.0.0 (2026-12-31) Check ambiguous sender protection during automatic sweeps.
 import json
 import os
 import threading
@@ -131,9 +132,10 @@ class NewOnly(pretend.Case):
         self.fetched()
         self.fetched()
         self.assertEqual(self.fetched(), [0, 0])  # noting what a rule caught isn't a change
-        self.config([PRIZE, rule("Odd", "subject", "odd")])
+        # Recheck both. Only the message with an unambiguous sender may move.
+        self.config([PRIZE, rule("Odd", "subject", "odd"), rule("Left", "subject", "left")])
         self.assertEqual(self.fetched()[0], 3)
-        self.assertEqual(self.gmail.subjects(self.gmail.spam), ["Left alone"])
+        self.assertEqual(self.gmail.subjects(self.gmail.spam), ["Odd"])
         self.gmail.validity = 8  # the numbers may now mean other messages
         self.assertEqual(self.fetched(), [1, 0])
         for text in ("{oops", "[]", '{"checked_with": 1}'):

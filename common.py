@@ -5,6 +5,10 @@ running a script so that whatever stops it is reported.
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Separate display cleanup from rule matching and preserve mailbox text.
+  - v3.0.0 (2026-12-31): Identify the single From mailbox independently of recipients.
+  - v3.0.0 (2026-12-31): Accept display-name periods without loosening mailbox checks.
+  - v3.0.0 (2026-12-30): Check original address headers and guard recovery state reads.
   - v3.0.0 (2026-12-30): Preserve prior settings, assign rule IDs and clean displayed subjects.
   - v2.2.0 (2026-12-29): without_repeats() shows a problem that keeps happening once,
     with how often it did.
@@ -71,8 +75,9 @@ import traceback
 import unicodedata
 from datetime import datetime
 from email import message_from_bytes
-from email.errors import HeaderParseError
+from email.errors import HeaderParseError, InvalidBase64PaddingDefect, ObsoleteHeaderDefect
 from email.header import decode_header
+from email.headerregistry import HeaderRegistry
 from email.message import Message
 from email.utils import parseaddr
 from zoneinfo import ZoneInfo
@@ -343,13 +348,19 @@ def keep_last_good(config: dict) -> None:
         logger.warning("Could not keep a spare copy of config.json: %s", e)
 
 
-def load_state() -> dict:
+def load_state(*, strict=False) -> dict:
     """Read display data conservatively. A lost reporting history makes mail new again."""
     try:
         with open(STATE_PATH, "r", encoding="utf-8") as f:
             state = json.load(f)
-        return state if isinstance(state, dict) else {}
+        if not isinstance(state, dict):
+            raise ValueError("Unexpected state format")
+        return state
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise UserFacingError("Could not read incomplete move records. Check iCloud Junk and Trash.")
         return {}
 
 
@@ -541,17 +552,9 @@ def email_address(from_header: str) -> str:
     """Extract the bare email address (local-part@domain) out of a raw
     From header like 'Some Name <foo@bar.com>' or a bare address, with any
     display name stripped. Falls back to the original string if parsing
-    yields nothing usable. Used to isolate the sender's domain for the
-    Spam Domain check (see sweep.py/domain_check.py)."""
+    yields nothing usable. Used only for the panel display."""
     _, addr = parseaddr(from_header or "")
     return addr or (from_header or "")
-
-
-def sender_domain(from_header: str) -> str:
-    """The domain of the sender's address in lower case, or '' if it can't be
-    told."""
-    address = email_address(from_header)
-    return address.split("@", 1)[1].strip().lower() if "@" in address else ""
 
 
 def one_line(text) -> str:
@@ -602,14 +605,132 @@ def clean_subject(value):
     return " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
 
 
+# Presentation only. Keep clean_subject() unchanged for existing rules.
+# Bullets, arrows, box drawing, shapes, dingbats and ornamental symbols.
+_DECORATION = re.compile(
+    r"[\u2022\u2023\u2043\u204c\u204d\u2055\u2059-\u205e"
+    r"\u2190-\u21ff\u2500-\u27bf\u2900-\u297f\u2b00-\u2bff"
+    r"\U0001f650-\U0001f67f\U0001f780-\U0001f8ff]"
+)
+# Keep the spelling of mailboxes, including quoted local parts, plus tags
+# and international characters. Never use this display split to route mail.
+_MAILBOX_TEXT = re.compile(
+    r'(?:<|(?<![^\s<,;:(]))(?:"(?:[^"\\\r\n]|\\.)*"|[^\s<>,;:()"@]+)'
+    r'@(?:[\w.-]+|\[[^\]\r\n]+\])>?'
+)
+
+
+def _undecorated(value):
+    text = _DECORATION.sub("", _EMOJI.sub("", value))
+    return "".join(c for c in text if c.isprintable() or c.isspace())
+
+
+def _display_text(value):
+    return " ".join(_undecorated(value).split())
+
+
+def _visible_address(value):
+    return "".join(c for c in value if c.isprintable())
+
+
+def display_names(value, limit=200):
+    """Clean display names. Shorten a long name before sacrificing its address."""
+    text = str(value or "")
+    shown = ""
+    start = 0
+    for match in _MAILBOX_TEXT.finditer(text):
+        name = _display_text(text[start:match.start()])
+        if name in ('""', "''", "()"):
+            name = ""
+        address = _visible_address(match[0])
+        if shown and len(shown) + len(name) + len(address) + 1 > limit:
+            return shown + "…"
+        if name:
+            shown += printable(name, max(1, limit - len(address) - 1)) + " "
+        shown += address
+        start = match.end()
+    tail = _display_text(text[start:])
+    if not shown:
+        return printable(tail, limit)
+    if tail and tail != "()":
+        space = "" if tail.startswith((",", ";", ")")) else " "
+        shown += space + printable(tail, max(1, limit - len(shown) - len(space)))
+    return shown
+
+
 def display_subject(value, limit=200):
-    return printable(clean_subject(value), limit) or "(no subject)"
+    text = str(value or "")
+    # An address can also appear in a subject. Leave its printable characters
+    # intact, including symbols that would otherwise look like decorations.
+    parts = []
+    start = 0
+    for match in _MAILBOX_TEXT.finditer(text):
+        parts.append(_undecorated(text[start:match.start()]))
+        parts.append(_visible_address(match[0]))
+        start = match.end()
+    parts.append(_undecorated(text[start:]))
+    return printable("".join(parts), limit) or "(no subject)"
 
 
 def printable(text, limit: int = 200) -> str:
     """Text from a stranger's email, made safe to store and show."""
     text = one_line(text)
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
+def parse_mailboxes(name, value):
+    """Return verified mailboxes, or None if the address header is ambiguous."""
+    try:
+        value = re.sub(r"\r?\n[ \t]+", " ", str(value))
+        if name.lower() == "from":
+            # Ignore decorative text only when it cannot hide another mailbox.
+            # Quoting, comments and list syntax need the complete RFC parser.
+            single = re.fullmatch(r'[^<>@,;:"()\\\r\n]*(<[^<>\r\n]+>)[ \t]*', value)
+            if single:
+                value = single[1]
+        header = HeaderRegistry()(name, value)
+        people = header.addresses
+        if not header.groups or any(not a.domain or not a.username for a in people):
+            return None
+        if name.lower() == "from" and (len(people) != 1 or header.groups[0].display_name is not None):
+            return None
+
+        # Python flags periods in unquoted names such as Dr. Smith. A final
+        # period followed by whitespace can also trigger a comment warning.
+        # Keep rejecting other obsolete syntax and all mailbox defects.
+        dotted_name = any("." in a.display_name for a in people)
+        period_seen = False
+        for defect in header.defects:
+            if isinstance(defect, InvalidBase64PaddingDefect):
+                continue
+            if not dotted_name or not isinstance(defect, ObsoleteHeaderDefect):
+                return None
+            if str(defect) == "period in 'phrase'":
+                period_seen = True
+            elif not (period_seen and str(defect) == "comment found without atom"):
+                return None
+        return [a.addr_spec for a in people]
+    except Exception:
+        return None
+
+
+def sender_address(msg: Message):
+    """Require exactly one From header identifying one mailbox, independently of To."""
+    values = msg.get_all("From", [])
+    if len(values) != 1:
+        return None
+    addresses = parse_mailboxes("From", values[0])
+    return addresses[0] if addresses else None
+
+
+def header_addresses(msg: Message):
+    """Rules and manual moves also need unambiguous recipients. Blind copies may omit To."""
+    sender = sender_address(msg)
+    values = msg.get_all("To", [])
+    if not sender or len(values) > 1:
+        return None
+    recipients = parse_mailboxes("To", values[0]) if values else []
+    return {"from": [sender], "to": recipients} if recipients is not None else None
 
 
 def extract_fields(msg: Message) -> dict:
@@ -649,7 +770,10 @@ def extract_fields(msg: Message) -> dict:
         logger.warning("Failed to extract message body, using empty body: %s", e)
         body = ""
 
+    addresses = header_addresses(msg)
     return {
+        "addresses": addresses,
+        **({"unreadable": True} if addresses is None else {}),
         "subject": subject,
         "from": from_,
         "to": to_,

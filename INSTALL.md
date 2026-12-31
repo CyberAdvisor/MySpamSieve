@@ -19,7 +19,7 @@ Nothing else: My Spam Sieve uses only Python's standard library.
 ### Step 1 — Get the files
 
 ```bash
-cd ~/Documents/Projects && git clone https://github.com/CyberAdvisor/MySpamSieve.git
+mkdir -p ~/Documents/Projects && cd ~/Documents/Projects && git clone https://github.com/CyberAdvisor/MySpamSieve.git
 ```
 
 This creates `~/Documents/Projects/MySpamSieve`. Everything runs from this one folder, and your settings and logs are kept in it.

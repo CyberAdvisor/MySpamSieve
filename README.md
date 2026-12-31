@@ -11,7 +11,7 @@ It’s free and works with one Gmail account, one iCloud Mail account or both. I
 > [!IMPORTANT]
 > Opening the control panel with its Shortcut starts a real sweep once you have an enabled account. **Try it** tests a rule without moving mail. Leave permanent deletion off while you check the results.
 
-![Home shows both accounts monitoring in real time, 12 messages moved to Trash, two still to review and the monthly summary.](images/home.png)
+![Home shows both accounts monitoring in real time, 12 messages moved to Trash, why two messages stayed in Spam and Junk, and the monthly summary.](images/home.png)
 
 *The screenshots show the 3.0.0 control panel with fictional mail and example statistics.*
 
@@ -31,13 +31,15 @@ The daily Shortcut checks all mail in the enabled Spam and Junk folders and send
 
 ## Safety
 
-Every sweep checks the sender’s domain first. Your rules run next if the domain check hasn’t already handled the message.
+Each sweep first looks for one clear email address in **From**. If the sender is missing or ambiguous, the message stays in Spam or Junk. Otherwise the app checks that address’s domain, ignoring the display name and the **To** header. A missing or malformed recipient cannot prevent a domain action.
+
+If the domain check leaves the message in place, the app checks the recipient list before applying your rules and exceptions. Repeated or unreadable To headers block rule actions and manual **Trash it** moves. Multiple recipients in one valid To header are fine, and a blind copy may have no To header.
 
 | What the sweep finds | What happens |
 | --- | --- |
 | A well-formed domain without a dot | The message always goes to Trash. |
 | A dotted domain confirmed not to exist | The message goes to Trash by default. This is the only case where the permanent deletion switch can apply. |
-| An existing domain, a malformed address or an inconclusive lookup | Your rules still run. A failed lookup alone never removes mail. |
+| An existing domain, an invalid domain or an inconclusive lookup | Rules run if the headers are clear. A failed lookup alone never removes mail. |
 | A matching rule | The first matching rule moves the message to Trash. |
 | No match | The message stays in Spam or Junk for you to review. |
 
@@ -51,7 +53,8 @@ If something went to Trash by mistake, switch off the responsible rule and resto
 
 - **Monitoring** shows each account’s status and last successful check. A check is overdue if it’s more than a minute past its expected time.
 - **Deleted since the last digest** includes moves to Trash. Only confirmed actions count. The domain check reports totals without senders or subjects.
-- **Still in Spam and Junk** shows what’s left. **Check again** refreshes the list. **Trash it** moves one message after verifying the account and message. **Make a rule** starts a rule from that example.
+- **Still in Spam and Junk** shows why the last sweep left each message there. **Check again** refreshes the list. If there’s no result yet, **Sweep now** checks the messages again. **Trash it** moves one message after verifying the account and message. **Make a rule** starts a rule from that example.
+- **Problems since the last digest** lists operational issues such as connection failures and moves the mail server couldn’t confirm. Ordinary skips appear only beside the messages on Home.
 - **Monthly summary** shows how much mail the first check handled. In the screenshot, 252 of 280 messages were handled immediately, leaving 28 for review over 14 days. That’s an average of two per day checked. Only two messages are still in the folders now. The 90% figure measures workload saved. It can’t tell whether a real message was caught by mistake.
 
 The current month and the previous 12 months of aggregate statistics stay on your Mac. Home flags incomplete history.
@@ -76,7 +79,9 @@ All conditions must match. Any exception skips that rule. Rules apply to both ac
 - **contains** finds text anywhere in a field. **is exactly** compares the whole field. Capitalization doesn’t matter.
 - **is the address** compares email addresses from the From or To header, ignoring display names and comments. It works with multiple recipients and in exceptions.
 - **matches pattern** uses a regular expression for more complex matches. See the [rule examples](REFERENCE.md#rule-examples).
-- **Subject** conditions and exceptions check both the original subject and the displayed version with emoji and invisible characters removed. The original email stays intact.
+- **Subject** conditions and exceptions check the original subject and a copy with emoji and invisible characters removed.
+
+Home, **Try it** and the digest hide emoji, invisible characters and decorative symbols such as stars and arrows in subjects and mail display names. Email addresses stay intact. A subject with nothing left to show appears as “(no subject)”. This display cleanup leaves the original email, rule patterns and exceptions unchanged. A rule can still match a symbol hidden on screen.
 
 Turn on **List each message** to include senders and subjects for a rule in Home and the digest. Leave it off for counts only. Each rule shows its last 30 days of catches, total catches and last catch date. Renaming a rule preserves its history.
 
@@ -110,7 +115,7 @@ Under **Settings → Digest**, enter one recipient. Choose a mailbox you trust b
 | Problem | What to check |
 | --- | --- |
 | No digest arrived | Check the delivery mode, recipient and enabled accounts. Look at **Settings → Daily run**. If the time is old, check the Shortcuts automation and whether the Mac was awake and logged in. |
-| A move is unconfirmed | Check both the original folder and Trash in your mail app before retrying. For iCloud, the app verifies the Trash copy before removing the original. |
+| A move is unconfirmed | For iCloud, let the next sweep check Junk and Trash automatically. It reuses a verified new copy and only removes the original once the contents match. If the warning persists, review both folders in your mail app. |
 | The panel has stopped | Open **Spam Sieve Panel** again. The local panel closes after a few minutes of inactivity. |
 | Settings can’t be read | Use the recovery option in the panel. It restores the last valid copy with permanent deletion off. Check the restored accounts and rules before continuing. |
 | A rule didn’t catch a message | Check its position, conditions and exceptions. Look for errors on Home and use **Try it** while the message is still in the folder. |
@@ -121,7 +126,7 @@ To estimate how many installations are active, My Spam Sieve sends a weekly coun
 
 The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
 
-For 3.0.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.0`. The app sends its name and version. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
+For 3.0.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.0`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 
@@ -137,7 +142,7 @@ The body includes what you enter, the app and macOS versions, monitoring status,
 
 **Coming from 2.x?** Pause the daily automation, turn off automatic sweeping and let any current sweep finish. Make a private backup of the entire installation, including settings and state. Closing the panel alone leaves monitoring running.
 
-Follow [Updating](INSTALL.md#updating) to replace the software. Review your deletion setting before reopening the panel. The first sweep rechecks existing messages using the new matching rules. Previously untracked mail can appear as new in the digest. Check both accounts, your rules and the digest recipient before resuming automation.
+Check permanent deletion in Settings before updating. Switch it off if you want the first sweep to use Trash only. Follow [Updating](INSTALL.md#updating) to replace the software. Opening the updated panel starts a sweep. The first sweep rechecks existing messages using the new matching rules. Previously untracked mail can appear as new in the digest. Check both accounts, your rules and the digest recipient before resuming automation.
 
 For older installations, follow [Upgrading from 1.x](UPGRADING.md#upgrading-from-1x) or [Upgrading from MySpammy](UPGRADING.md#upgrading-from-myspammy). See [Recovery and rollback](UPGRADING.md#recovery-and-rollback) if you need to return to a previous version.
 

@@ -36,7 +36,7 @@ The panel’s [rule editor](README.md#rules) saves each rule as an object in the
 }
 ```
 
-The available fields are `from`, `to`, `subject` and `body`. Match types are `contains`, `is`, `address` and `regex`. On From and To, `address` compares parsed addresses. On Subject or Message text, it searches for a complete address within the text. With other match types, a From or To field includes the display name. For subjects, both the original and cleaned text are checked. The body check searches plain text and HTML parts.
+The available fields are `from`, `to`, `subject` and `body`. Match types are `contains`, `is`, `address` and `regex`. On From and To, `address` compares parsed addresses. On Subject or Message text, it searches for a complete address within the text. With other match types, a From or To field includes the display name. Subject matching uses the original text and a copy with emoji and invisible characters removed. The panel and digest also hide decorative symbols in subjects and mail display names. This extra formatting happens only for display, so a rule or exception can match an original symbol. A display name that becomes empty leaves the address visible. The body check searches plain text and HTML parts.
 
 A missing `match` defaults to `regex`. The older single-condition form still accepts `field` and `pattern` on the rule itself. Let the app maintain `id`, `last_hit` and `total_hits`. Older records that can’t be linked reliably to a rule remain count-only.
 
@@ -55,7 +55,11 @@ In JSON, double each backslash. The panel pattern `\bwin\b` becomes `"\\bwin\\b"
 
 ## The Spam Domain check
 
-The check runs before user rules. A well-formed domain without a dot always sends the message to Trash. A malformed sender alone never triggers removal. The check ignores a trailing dot and converts international domains to their ASCII form.
+The domain check uses the mailbox in a single **From** header. Missing, repeated, malformed or multiple sender addresses leave the message untouched. A separate Sender address or a server listed in Received cannot replace the author’s address for this check. Display names and To headers have no bearing on which domain is checked.
+
+Recipient validation happens only after the domain check leaves a message for rules. Ambiguous recipients block rules and manual moves, and **Try it** counts those messages as unevaluated. Multiple recipients in one valid To header and an absent To header are allowed.
+
+A well-formed domain without a dot sends the message to Trash. The check ignores a trailing dot and converts international domains to their ASCII form.
 
 For a dotted domain the app looks up the base domain. For example, it checks `example.org` for `mail.example.org`. The list of multi-part suffixes in [domain_check.py](domain_check.py) accounts for names like `example.co.uk`. An unlisted suffix can cause the app to check only the suffix and miss a nonexistent domain. A domain can exist without a website.
 
@@ -67,11 +71,13 @@ If the domain check repeatedly switches off, check whether your network or VPN b
 
 The panel and daily Shortcut perform full sweeps. The monitor groups arrivals for five seconds and spaces automatic starts by at least 30 seconds. A follow-up handles new arrivals during the opening sweep. After a connection drops, the monitor checks the folder again on reconnect. See [monitoring modes](README.md#automatic-sweeping).
 
-Reading mail leaves its read status alone. An iCloud move marks the message read before copying it to Trash. The app reads back and compares the copy before removing the original. An interrupted move can leave a read message in Junk. Check both folders before retrying an unconfirmed action.
+Reading mail leaves its read status alone. An iCloud move marks the message read before copying it to Trash. An interrupted move can leave a read message in Junk. Before copying, the app checks how Trash numbers new messages. It verifies the new message number and reads back the contents. If iCloud supplies no copy receipt, only one matching new message can qualify. An older identical message cannot qualify.
+
+The app saves pending moves in `state.json` using a message fingerprint, folder and message numbers, and the reason for the move. It saves no message text in the pending record. Keep this file with your installation. On the next sweep, My Spam Sieve checks incomplete moves, including manual ones. It reuses a verified copy or retries if the copy is absent. If the original has already left Junk after a removal attempt, the app verifies the recorded Trash copy before counting the move. Uncertain actions appear separately on Home and in the digest. If a rule no longer matches, review the message in your mail app.
 
 ## Weekly count
 
-Successful full and automatic sweeps share a single schedule in `state.json`. The app records the next eligible time before starting a separate helper. The helper rechecks the preference and uses a single HTTPS GET without a cookie, referrer, user-specific identifier, redirect or JavaScript. The app and version appear in the count path and the fixed client header. The local schedule and the time the setting was re-enabled stay on the Mac.
+Successful full and automatic sweeps share a single schedule in `state.json`. The app records the next eligible time before starting a separate helper. The helper rechecks the preference and uses a single HTTPS GET without a cookie, referrer, user-specific identifier, redirect or JavaScript. The count path identifies the app and version. The fixed client header also identifies the platform as Mac. The local schedule and the time the setting was re-enabled stay on the Mac.
 
 Count attempts are spaced at least seven days apart while local state is intact. Restoring an older backup or losing state can change the schedule. Off switches, offline Macs, filtering and shared connections can all affect the estimate. Weekly totals cannot establish the number of distinct people.
 
@@ -112,5 +118,5 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 | `common.py` | Shared code: settings, message parsing, logs |
 | `tests/` | The tests |
 | `config.json` | Your rules and settings (made by the control panel; never share or commit it) |
-| `log.jsonl`, `state.json`, `seen.json`, `sweeper.json` | Deletions since the last digest, check times, activity counts, reported and checked message IDs, and how automatic sweeping is going (managed automatically) |
+| `log.jsonl`, `state.json`, `seen.json`, `sweeper.json` | Deletions since the last digest, check times, activity counts, reported and checked message IDs, reasons for keeping messages (codes and message fingerprints in `seen.json`, without message text), and how automatic sweeping is going (managed automatically) |
 | `errors.log`, `run.log` | Problems in plain words, and what the latest runs printed (managed automatically) |

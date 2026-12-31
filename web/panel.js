@@ -1,4 +1,5 @@
 'use strict';
+// Change log: v3.0.0 (2026-12-31) Show the sweep explanation below each remaining sender.
 // Change log: v3.0.0 (2026-12-30) Open support drafts directly and offer a weekly usage switch.
 // The control panel's page. Everything from mail or settings is put on the page
 // as text, never as HTML, so nothing in a message can run here.
@@ -172,7 +173,7 @@ function home() {
       nothing ? null : button('read', left.reading ? 'Reading…' : 'Check again', async () => { if (await act('read')) poll(); }, 'link', { disabled: Boolean(busy || left.reading) })),
     left.read ? quiet('If one is real, move it to your Inbox in your mail app.') : quiet(nothing ? 'No account is set up yet.' : 'Reading your Spam. This can take a minute.'),
     left.folders.map((f) => [f.problem && !data.accounts.some((a) => a.problem && a.folder === f.folder) ? h('p', { class: 'problem' }, `${f.folder}: ${f.problem}`) : null,
-      some(f.folder, f.mail, 25).map((m) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, m.subject), h('div', { class: 'quiet' }, `${m.from} · ${f.label}`)),
+      some(f.folder, f.mail, 25).map((m) => h('div', { class: 'line' }, h('div', { class: 'words' }, h('strong', null, m.subject), h('div', { class: 'quiet' }, `${m.from} · ${f.label}`), h('div', null, m.reason)),
         h('div', { class: 'buttons' }, button('trash-' + m.id, busy === 'trash-' + m.id ? 'Moving…' : 'Trash it', () => act('trash', { id: m.id }, 'trash-' + m.id), null, { 'aria-label': `Trash “${m.subject}”`, disabled: Boolean(busy || data.running) }),
           button('make-' + m.id, 'Make a rule', () => makeRule(m), null, { 'aria-label': `Make a rule from “${m.subject}”` })))), more(f.folder, f.mail.length, 25)])),
     nothing ? null : monthly(data.month),

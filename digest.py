@@ -19,6 +19,7 @@ gone, so a failed send loses nothing.
 Version: 3.0.0
 
 Change log:
+  - v3.0.0 (2026-12-31): Clean displayed mail names without changing the stored records.
   - v3.0.0 (2026-12-30): Track first listings and send attention-only and weekly summaries.
   - v2.2.0 (2026-12-29): A problem that happened several times is shown once, with how
     often. --wait gives a sweep that's running a moment to finish.
@@ -128,7 +129,7 @@ def list_remaining(account: Account, history=None) -> dict:
 
 def _line(item: dict, kind: str) -> str:
     """Gmail isn't named, as in 1.x, which only cleaned Gmail."""
-    return (f"From: {printable(item.get('from'))} | Subject: {common.display_subject(item.get('subject'))}"
+    return (f"From: {common.display_names(item.get('from'))} | Subject: {common.display_subject(item.get('subject'))}"
             + ("" if kind == "gmail" else f" | {LABELS.get(kind, 'unknown')}"))
 
 
