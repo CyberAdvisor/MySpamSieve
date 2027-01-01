@@ -17,9 +17,10 @@ sweeper.py. It can't read a message, let alone change one.
 CLOSE is never sent: it would remove every message in the folder that any mail
 app had marked as deleted.
 
-Version: 3.0.0
+Version: 3.0.2
 
 Change log:
+  - v3.0.2 (2027-01-01): Allow the digest to check outstanding iCloud recovery records.
   - v3.0.0 (2026-12-31): Recheck only the sender for domain actions, retaining full message verification.
   - v3.0.0 (2026-12-30): Verify new Trash UIDs and reconcile interrupted iCloud moves.
   - v3.0.0 (2026-12-30): Handle early IDLE notifications and verify message changes.
@@ -268,12 +269,22 @@ class Mailbox:
         self.moves = {}
         self.intent = {"check": "hand", "matched_rule": "Trashed by you"}
         if may_delete and account.kind == "icloud":
-            scope = "\0".join((account.address, self.spam, self.validity))
-            self.move_key = hashlib.sha256(scope.encode()).hexdigest()
-            saved = common.load_state(strict=True).get("icloud_moves", {})
-            self.moves = saved.get(self.move_key, {}) if isinstance(saved, dict) else None
-            if not isinstance(self.moves, dict):
-                raise UserFacingError("Incomplete iCloud move records are unreadable. Check Junk and Trash.")
+            self.moves = self.pending_moves()
+
+    @property
+    def move_key(self):
+        scope = "\0".join((self.account.address, self.spam, self.validity))
+        return hashlib.sha256(scope.encode()).hexdigest()
+
+    def pending_moves(self):
+        """Read recovery records for this iCloud folder without changing mail."""
+        if self.account.kind != "icloud":
+            return {}
+        saved = common.load_state(strict=True).get("icloud_moves", {})
+        moves = saved.get(self.move_key, {}) if isinstance(saved, dict) else None
+        if not isinstance(moves, dict):
+            raise UserFacingError("Incomplete iCloud move records are unreadable. Check Junk and Trash.")
+        return moves
 
     def _open(self, name: str, look_only: bool) -> str:
         _ok(self.imap.select(quote(name), readonly=look_only), f"open the folder {name}")

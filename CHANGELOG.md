@@ -4,6 +4,10 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [3.0.2] — 2027-01-01
+
+- Digests report current problems and keep historical warnings in the local diagnostic log. Resolved warnings no longer trigger attention-only emails.
+
 ## [3.0.1] — 2026-12-31
 
 - Home shows how long the automatic monitor has been running. The timer resets when the monitor restarts. Reopening Home or reconnecting an account leaves it running.

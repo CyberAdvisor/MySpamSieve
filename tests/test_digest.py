@@ -1,3 +1,4 @@
+# Change log: v3.0.2 (2027-01-01) Check current warnings and retained diagnostic history.
 import json
 import smtplib
 from datetime import datetime, timedelta, timezone
@@ -36,12 +37,24 @@ class Digest(pretend.Case):
         self.assertNotIn("prize 1", text)
         self.assertEqual(self.post.sent[0][0], "gmail")
 
+    def test_only_current_message_warnings_survive(self):
+        self.gmail.add(self.gmail.spam, message("a@shop.example, b@shop.example", "Unclear"))
+        self.assertTrue(daily.run())
+        self.assertIn("Check unclear sender", self.text())
+        self.assertTrue(digest.run())
+        self.assertIn("Check unclear sender", self.text())
+        self.gmail.folders[self.gmail.spam].clear()
+        self.assertTrue(digest.run())
+        self.assertNotIn("Attention required", self.text())
+        self.assertIn("No issues requiring attention.", self.text())
+        self.assertIn("no unambiguous sender", self.problems())
+
     def test_a_rule_can_list_its_messages(self):
         sweep.run()
         old = {k: v for k, v in self.saved_config()["rules"][0].items() if k != "list_in_digest"}  # as 1.x saved it
         for item, summary, shown in (({**old, "list_in_digest": True}, True, True), (old, False, True), ({**old, "perm_delete": True}, False, True),
                                      ({**old, "perm_delete": True}, True, False), ({**old, "list_in_digest": "yes"}, False, False)):
-            body = digest.build_digest_body(self.records(), [], [], None, digest.rules_listed({"rules": [item, 7], "rule_deleted_summary_only": summary}))
+            body = digest.build_digest_body(self.records(), [], [], digest.rules_listed({"rules": [item, 7], "rule_deleted_summary_only": summary}))
             self.assertEqual("Rule Trashed: 3\n" + "-" * 50 + "\nrule=Prize | From: Someone <a@shop.example> | Subject: prize 1\n" in body, shown, (item, summary))
             self.assertEqual("count only: 3\n" + "-" * 50 + "\nPrize: 3\n" in body, not shown)
             self.assertIn("DNS Trashed: 0" if not self.records() else "DNS Deleted: 2", body)
@@ -69,8 +82,9 @@ class Digest(pretend.Case):
         self.post.fail = None
         digest.run()
         self.assertIn("count only: 3\n", self.text())
-        self.assertIn("A problem to report", self.text())
-        self.assertIn("The digest wasn't sent, because Gmail refused the address", self.text())
+        self.assertNotIn("A problem to report", self.text())
+        self.assertIn("A problem to report", self.problems())
+        self.assertIn("The digest wasn't sent, because Gmail refused the address", self.problems())
 
     def test_goes_from_icloud_if_gmail_refuses(self):
         self.post.refuse["gmail"] = smtplib.SMTPAuthenticationError(535, b"no")
@@ -112,7 +126,8 @@ class Digest(pretend.Case):
             if hours:
                 common.note_state(daily={"at": (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()})
             daily.run()
-            self.assertEqual("No daily run since" in self.text(), said, hours)
+            self.assertNotIn("No daily run since", self.text())
+            self.assertEqual("No daily run since" in self.problems(), said, hours)
         daily.run()
         self.assertNotIn("No daily run since", self.text())
 

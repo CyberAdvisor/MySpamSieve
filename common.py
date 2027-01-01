@@ -2,9 +2,10 @@
 Shared utilities for My Spam Sieve: settings, message reading, logs, and
 running a script so that whatever stops it is reported.
 
-Version: 3.0.0
+Version: 3.0.2
 
 Change log:
+  - v3.0.2 (2027-01-01): Retain diagnostics and support reading from a saved position.
   - v3.0.0 (2026-12-31): Separate display cleanup from rule matching and preserve mailbox text.
   - v3.0.0 (2026-12-31): Identify the single From mailbox independently of recipients.
   - v3.0.0 (2026-12-31): Accept display-name periods without loosening mailbox checks.
@@ -834,11 +835,21 @@ def clear_log(reported_count: int) -> None:
         f.writelines(line + "\n" for line in remaining)
 
 
-def read_error_log() -> list[str]:
-    """Return each non-blank line currently in errors.log, in order."""
+def diagnostic_position() -> int:
+    """Remember the boundary for Home without rewriting a shared append-only log."""
+    try:
+        return os.path.getsize(ERROR_LOG_PATH)
+    except FileNotFoundError:
+        return 0
+
+
+def read_error_log(start=0) -> list[str]:
+    """Read diagnostic lines from a saved byte position, or all history by default."""
     if not os.path.exists(ERROR_LOG_PATH):
         return []
     with open(ERROR_LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
+        if type(start) is int and 0 < start <= os.fstat(f.fileno()).st_size:
+            f.seek(start)
         return [line.rstrip("\n") for line in f if line.strip()]
 
 
@@ -848,7 +859,7 @@ _LOGGED = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d,\d+ [A-Z]+ version=\S+ (
 def without_repeats(lines: list) -> list[str]:
     """The same lines, but a problem reported several times is shown once,
     where it last happened, with how often and since when. Sweeping all day,
-    one problem would otherwise fill the digest."""
+    one problem would otherwise fill the Home panel."""
     times: dict = {}
     for line in lines:
         found = _LOGGED.fullmatch(line)
@@ -856,22 +867,6 @@ def without_repeats(lines: list) -> list[str]:
         count, since, _ = times.pop(what, (0, found and found.group(1), None))
         times[what] = (count + 1, since, line)
     return [line if count == 1 or not since else f"{line} ({count} times since {since})" for count, since, line in times.values()]
-
-
-def clear_error_log(reported_count: int) -> None:
-    """Remove the first reported_count lines of errors.log -- the ones a
-    digest just reported -- and keep any lines logged after that (e.g.
-    warnings raised during the digest run itself), so they're reported in
-    the next digest instead of being lost.
-
-    Safe to call even though the logging module's FileHandler keeps its own
-    file descriptor open in append mode: on POSIX, append-mode writes always
-    seek to end-of-file first, so a subsequent write from that handler lands
-    correctly after this rewrite rather than leaving a gap.
-    """
-    remaining = read_error_log()[reported_count:]
-    with open(ERROR_LOG_PATH, "w", encoding="utf-8") as f:
-        f.writelines(line + "\n" for line in remaining)
 
 
 def clear_run_log() -> None:
@@ -905,7 +900,7 @@ def describe_failure(error: BaseException) -> str:
 
 def attempt(name: str, run) -> bool:
     """Run one step. Whatever stops it is recorded in errors.log in plain
-    words, and so reported in the next digest. Returns whether it finished
+    words for diagnosis. Returns whether it finished
     without a problem; run() may also return False to say it didn't.
 
     The full traceback of anything unexpected still goes to stderr (run.log

@@ -119,4 +119,4 @@ Every release raises `VERSION`, adds a section to `CHANGELOG.md`, and adds a `Ch
 | `tests/` | The tests |
 | `config.json` | Your rules and settings (made by the control panel; never share or commit it) |
 | `log.jsonl`, `state.json`, `seen.json`, `sweeper.json` | Deletions since the last digest, check times, activity counts, reported and checked message IDs, reasons for keeping messages (codes and message fingerprints in `seen.json`, without message text), and the automatic monitor’s start time and connection status (managed automatically) |
-| `errors.log`, `run.log` | Problems in plain words, and what the latest runs printed (managed automatically) |
+| `errors.log`, `run.log` | Diagnostic history retained locally across digests, and output from recent runs. The digest saves a position in state.json for Home. errors.log grows as warnings accumulate and has no automatic expiry. |

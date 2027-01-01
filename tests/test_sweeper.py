@@ -1,4 +1,5 @@
 """Automatic sweeping, on pretend mail."""
+# Change log: v3.0.2 (2027-01-01) Keep repeated historical warnings out of digest emails.
 # Change log: v3.0.1 (2026-12-31) Check session uptime, reconnects and monitor restarts.
 # Change log: v3.0.0 (2026-12-31) Check ambiguous sender protection during automatic sweeps.
 import json
@@ -179,16 +180,16 @@ class Repeats(pretend.Case):
         lines = [line.format("08:00", "Offline"), line.format("08:01", "Other"), "Traceback", line.format("08:30", "Offline"), line.format("09:00", "Offline")]
         self.assertEqual(common.without_repeats(lines), [lines[1], "Traceback", lines[4] + " (3 times since 2026-12-29 08:00)"])
 
-    def test_the_digest_clears_every_repeat(self):
+    def test_history_stays_in_diagnostics_only(self):
         self.server("gmail")
         self.config([PRIZE])
         for _ in range(5):
             common.logger.error("Offline")
         daily.run()
         text = self.post.sent[0][1].get_content()
-        self.assertIn("Attention required: 1\n", text)
-        self.assertIn("Offline (5 times since", text)
-        self.assertEqual(self.problems(), "")
+        self.assertNotIn("Attention required", text)
+        self.assertNotIn("Offline", text)
+        self.assertEqual(self.problems().count("Offline"), 5)
 
 
 class Real(pretend.Case):
@@ -343,7 +344,7 @@ class Real(pretend.Case):
         common.note_state(auto={"at": (datetime.now(timezone.utc) - timedelta(hours=9)).isoformat()})
         self.assertTrue(daily.run())
         self.assertTrue(sweeper.running())
-        self.assertIn("Automatic sweeping had stopped", self.post.sent[-1][1].get_content())
+        self.assertIn("Automatic sweeping had stopped", self.problems())
         daily.run()
         self.assertNotIn("had stopped", self.post.sent[-1][1].get_content())
 

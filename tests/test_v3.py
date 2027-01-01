@@ -16,6 +16,7 @@ import sweep
 import sweeper
 
 
+# Change log: v3.0.2 (2027-01-01) Check quiet delivery, move recovery and Home diagnostics.
 # Change log: v3.0.0 (2026-12-31) Cover domain-first checks, iCloud recovery, display cleanup and Home explanations.
 # Change log: v3.0.0 (2026-12-30) Support diagnostics and sweep history.
 class Support(pretend.Case):
@@ -291,6 +292,7 @@ class Delivery(pretend.Case):
         self.config(attention_only=True)
         self.assertTrue(daily.run())
         common.append_log({"check": "domain", "deletion_type": "trash"})
+        common.logger.warning("Earlier failure")
         self.assertTrue(daily.run())
         self.assertEqual(len(self.post.sent), 1)
         self.assertEqual(len(self.records()), 1)
@@ -415,6 +417,9 @@ class Upgrade(pretend.Case):
         self.assertEqual(panel.state()["rules"][0]["total"], 0)
         digest.run()
         self.assertIn("Unconfirmed actions: 1", self.post.sent[-1][1].get_content())
+        self.assertTrue(sweep.run())
+        digest.run()
+        self.assertNotIn("Unconfirmed actions", self.post.sent[-1][1].get_content())
 
     def test_try_it_limits_each_folder(self):
         self.server("gmail", [message()] * 201)
@@ -563,7 +568,11 @@ class MailSafety(pretend.Case):
         self.setup_move().fault = ("^UID EXPUNGE", "after")
         self.assertFalse(sweep.run())
         self.assertFalse(self.records())
+        digest.run()
+        self.assertIn("Unconfirmed actions: 1", self.post.sent[-1][1].get_content())
         self.finished()
+        digest.run()
+        self.assertNotIn("Unconfirmed actions", self.post.sent[-1][1].get_content())
 
     def test_modified_copy_blocks_retry(self):
         s = self.setup_move()
@@ -814,6 +823,11 @@ class SkipReasons(pretend.Case):
         self.assertEqual(len(problems), 1)
         self.assertIn("Connection failed.", problems[0]["text"])
         self.assertEqual(before, self.problems())
+        self.assertTrue(digest.run())
+        self.assertEqual(before, self.problems())
+        self.assertFalse(panel.state()["problems"])
+        common.logger.warning("New failure")
+        self.assertEqual([p["text"] for p in panel.state()["problems"]], ["New failure"])
 
     def test_rule_decisions_survive_new_only_and_expire(self):
         s = self.server("gmail", [message(subject="Private offer"), message(subject="News")])

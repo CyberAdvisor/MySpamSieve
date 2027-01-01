@@ -13,9 +13,10 @@ stops by itself a few minutes after the page is closed.
 Opening it runs sweep.py, as Sweep now and the daily run do. The only mail this program
 changes by itself is one message at a time, moved to Trash by Trash it.
 
-Version: 3.0.1
+Version: 3.0.2
 
 Change log:
+  - v3.0.2 (2027-01-01): Read diagnostics since the last successful digest.
   - v3.0.1 (2026-12-31): Include the running monitor’s start time in Home status.
   - v3.0.0 (2026-12-31): Separate message explanations from operational problems on Home.
   - v3.0.0 (2026-12-31): Clean mail display names on Home and in rule previews.
@@ -426,7 +427,7 @@ def state() -> dict:
         running, finished, settling = work.running, work.finished, work.settling
     stats, recent, tracked = activity.overview(ran)
     auto = _auto(config, ran, found)
-    operational = [line for line in common.read_error_log() if not _MESSAGE_NOTICE.fullmatch(_problem(line)["text"])]
+    operational = [line for line in common.read_error_log(ran.get("diagnostic_position", 0)) if not _MESSAGE_NOTICE.fullmatch(_problem(line)["text"])]
     problems = [_problem(x) for x in common.without_repeats(operational)][-100:][::-1]
     for problem in problems:
         problem["summary"] = support_problem(problem["text"])

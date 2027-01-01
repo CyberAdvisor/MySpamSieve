@@ -1,12 +1,16 @@
 # <img src="images/logo.svg" alt="" width="32" height="32" align="top"> My Spam Sieve
 
+**Current version 3.0.2**
+
+[View changelog](CHANGELOG.md)
+
 **Spend less time looking through spam for mail you want to keep.**
 
 My Spam Sieve runs on your Mac and cleans up **Gmail Spam** and **iCloud Junk**. It moves familiar junk to Trash and sends you a digest of what’s left. If your mail provider put a real message in Spam, you can spot it in the shorter list and move it back to your Inbox in your mail app.
 
 It’s free and works with one Gmail account, one iCloud Mail account or both. It never sweeps your Inbox.
 
-**Version 3.0.1** · [Install on your Mac](INSTALL.md) · [Update an existing installation](#updating-to-30) · [What’s new](CHANGELOG.md) · [Get help](#email-support)
+[Install on your Mac](INSTALL.md) · [Update an existing installation](#updating-to-30) · [Get help](#email-support)
 
 > [!IMPORTANT]
 > Opening the control panel with its Shortcut starts a real sweep once you have an enabled account. **Try it** tests a rule without moving mail. Leave permanent deletion off while you check the results.
@@ -51,7 +55,7 @@ If something went to Trash by mistake, switch off the responsible rule and resto
 
 ## Reading Home
 
-- **Monitoring uptime** is new in 3.0.1. It shows elapsed time since the automatic monitor started, including time the Mac spent asleep. It resets when the monitor restarts. Reopening Home or reconnecting to a mail server won’t reset it. **Off** means automatic sweeping is disabled. **Stopped** means it’s enabled but the monitor isn’t running. **Unavailable** means the start time couldn’t be verified.
+- **Monitoring uptime** is new in 3.0.2. It shows elapsed time since the automatic monitor started, including time the Mac spent asleep. It resets when the monitor restarts. Reopening Home or reconnecting to a mail server won’t reset it. **Off** means automatic sweeping is disabled. **Stopped** means it’s enabled but the monitor isn’t running. **Unavailable** means the start time couldn’t be verified.
 - **Monitoring** shows each account’s status and last successful check. A check is overdue if it’s more than a minute past its expected time.
 - **Deleted since the last digest** includes moves to Trash. Only confirmed actions count. The domain check reports totals without senders or subjects.
 - **Still in Spam and Junk** shows why the last sweep left each message there. **Check again** refreshes the list. If there’s no result yet, **Sweep now** checks the messages again. **Trash it** moves one message after verifying the account and message. **Make a rule** starts a rule from that example.
@@ -102,7 +106,7 @@ Automatic sweeps focus on new mail and retry inconclusive domain checks. Turning
 
 ## The digest
 
-The digest puts problems and unconfirmed actions first. It lists up to 200 newly reported messages per account, summarizes previously reported mail, and includes confirmed removals and monitoring status. Messages omitted from the list remain eligible for a later digest.
+The digest puts unresolved problems and unconfirmed actions first. A message warning stays visible while the affected message remains in the same folder. Past warnings stay in the local diagnostic log and do not trigger email. If nothing needs attention, the digest says “No issues requiring attention.” It lists up to 200 newly reported messages per account, summarizes previously reported mail, and includes confirmed removals and monitoring status. Messages omitted from the list remain eligible for a later digest.
 
 Under **Settings → Digest**, enter one recipient. Choose a mailbox you trust because the report can contain senders and subjects.
 
@@ -127,7 +131,7 @@ To estimate how many installations are active, My Spam Sieve sends a weekly coun
 
 The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
 
-For 3.0.1 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.1`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
+For 3.0.2 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.2`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 
