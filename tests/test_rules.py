@@ -1,3 +1,4 @@
+# Change log: v3.1.0 (2027-01-01) Verify alternative conditions and exceptions.
 import unittest
 
 from tests.pretend import rule
@@ -30,6 +31,25 @@ class Rules(unittest.TestCase):
         self.assertIsNone(self.first([item], **{"from": "PayPal <x@evil.example>"}, body="hello"))
         self.assertIsNone(self.first([item], **{"from": "PayPal <x@paypal.com>"}, body="call to cancel"))
         self.assertIsNone(self.first([item], **{"from": "PayPal <x@evil.example>"}, body="call to cancel", subject="Receipt"))
+
+    def test_alternatives_share_exceptions_and_respect_order(self):
+        item = {"name": "Either", "any": [rule("", "subject", "deal"), rule("", "body", "reward")],
+                "except": [rule("", "from", "library@example.org", "address"), rule("", "subject", "receipt")]}
+        fallback = rule("Next", "body", "reward")
+        self.assertEqual(self.first([item], subject="Deal"), "Either")
+        self.assertEqual(self.first([item, fallback], body="Reward"), "Either")
+        self.assertEqual(self.first([item, fallback], subject="Deal", body="Reward"), "Either")
+        self.assertIsNone(self.first([item], body="ordinary"))
+        self.assertEqual(self.first([item, fallback], subject="Receipt", body="Reward"), "Next")
+        self.assertIsNone(self.first([item], subject="Deal", **{"from": "library@example.org"}))
+        self.assertEqual(rules.evaluate(rules.compile_rule(item), fields(subject="Deal", unreadable=True)), "unknown")
+
+    def test_invalid_alternatives_skip_entire_rule(self):
+        valid = rule("", "subject", "deal")
+        for item in ({"any": []}, {"any": "all"}, {"any": [valid, {}]}, {"any": [valid], "all": [valid]},
+                     {"any": [valid], "except": [{}]}, {**valid, "any": [valid]}):
+            with self.assertRaises(rules.Mistake):
+                rules.compile_rule(item)
 
     def test_plain_matches_are_plain(self):
         self.assertIsNone(self.first([rule("A", "subject", "a.c")], subject="abc"))

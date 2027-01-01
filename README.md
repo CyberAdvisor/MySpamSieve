@@ -1,6 +1,6 @@
 # <img src="images/logo.svg" alt="" width="32" height="32" align="top"> My Spam Sieve
 
-**Current version 3.0.2**
+**Current version 3.1.0**
 
 [View changelog](CHANGELOG.md)
 
@@ -55,7 +55,7 @@ If something went to Trash by mistake, switch off the responsible rule and resto
 
 ## Reading Home
 
-- **Monitoring uptime** is new in 3.0.2. It shows elapsed time since the automatic monitor started, including time the Mac spent asleep. It resets when the monitor restarts. Reopening Home or reconnecting to a mail server won’t reset it. **Off** means automatic sweeping is disabled. **Stopped** means it’s enabled but the monitor isn’t running. **Unavailable** means the start time couldn’t be verified.
+- **Monitoring uptime** shows elapsed time since the automatic monitor started, including time the Mac spent asleep. It resets when the monitor restarts. Reopening Home or reconnecting to a mail server won’t reset it. **Off** means automatic sweeping is disabled. **Stopped** means it’s enabled but the monitor isn’t running. **Unavailable** means the start time couldn’t be verified.
 - **Monitoring** shows each account’s status and last successful check. A check is overdue if it’s more than a minute past its expected time.
 - **Deleted since the last digest** includes moves to Trash. Only confirmed actions count. The domain check reports totals without senders or subjects.
 - **Still in Spam and Junk** shows why the last sweep left each message there. **Check again** refreshes the list. If there’s no result yet, **Sweep now** checks the messages again. **Trash it** moves one message after verifying the account and message. **Make a rule** starts a rule from that example.
@@ -66,20 +66,25 @@ The current month and the previous 12 months of aggregate statistics stay on you
 
 ## Rules
 
-Suppose two messages contain “free prize”. One is an unwanted offer. The other confirms your entry in the local library’s prize draw. You can test a rule that catches the offer and leaves the library message alone.
+Suppose one offer says “free prize” in the subject and another says “claim your reward” in the message. You want to catch either offer while keeping mail from your library.
 
 1. Choose **Rules → Add a rule** and name it **Prize offers**.
-2. Set the first condition to **Subject → contains → free prize**.
-3. Choose **Add an exception** and set **From → is the address → events@example.org**.
-4. Choose **Try it**. In this example, one message matches and the exception excludes the other. Check the matching subjects and senders before choosing **Save rule**.
+2. Select **Any condition matches (OR)** and set **Subject → contains → free prize**.
+3. Choose **Add a condition** and set **Message text → contains → claim your reward**.
+4. Choose **Add an exception** and set **From → is the address → events@example.org**.
+5. Choose **Try it**. Check which messages matched before choosing **Save rule**.
 
-![The Prize offers rule has a subject condition and a library address exception. Try it tested two messages, matched one and excluded one.](images/try-rule.png)
+![Prize offers uses OR. Two offers matched and the library exception protected the third message.](images/try-rule.png)
 
 **Try it** checks the newest messages remaining in each enabled folder, up to 200 per account. It reports how many were omitted, matched, excluded or couldn’t be evaluated. It lists up to 50 matches. If the folders are empty, there’s nothing to test. A full sweep has no 200-message limit.
 
 ### How rules match
 
-All conditions must match. Any exception skips that rule. Rules apply to both accounts in the order shown. Use the arrows to change the order.
+**All conditions match (AND)** is the default. Every condition must be true. Existing rules keep their original behaviour.
+
+**Any condition matches (OR)** needs just one match. A message that matches several conditions still counts once. Switching to OR can catch more mail, so use **Try it** again after switching.
+
+In either mode, any exception skips the whole rule and the next rule can still match. Rules apply to both accounts in the order shown. Use the arrows to change the order.
 
 - **contains** finds text anywhere in a field. **is exactly** compares the whole field. Capitalization doesn’t matter.
 - **is the address** compares email addresses from the From or To header, ignoring display names and comments. It works with multiple recipients and in exceptions.
@@ -131,7 +136,7 @@ To estimate how many installations are active, My Spam Sieve sends a weekly coun
 
 The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
 
-For 3.0.2 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.0.2`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
+For 3.1.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.1.0`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 

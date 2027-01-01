@@ -4,6 +4,10 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [3.1.0] — 2027-01-01
+
+- Choose whether all conditions (AND) or any condition (OR) must match in the rule editor. Existing rules keep their behaviour. Exceptions apply to the whole rule in both modes.
+
 ## [3.0.2] — 2027-01-01
 
 - Digests report current problems and keep historical warnings in the local diagnostic log. Resolved warnings no longer trigger attention-only emails.

@@ -10,7 +10,7 @@ Several conditions, and exceptions:
                 {"field": "body", "match": "contains", "pattern": "call to cancel"}],
      "except": [{"field": "from", "match": "contains", "pattern": "@paypal.com"}]}
 
-Every condition in "all" must match. Any one exception stops the rule.
+Every condition in "all" must match. Use "any" instead for alternatives. Any one exception stops the rule.
 "match" is "regex" (the default), "contains", "is" or "address". Nothing is
 case-sensitive. A match always moves the message to Trash: 1.x's
 "perm_delete" on a rule is ignored.
@@ -18,9 +18,10 @@ case-sensitive. A match always moves the message to Trash: 1.x's
 "list_in_digest": true lists the sender and subject of each message the rule
 caught in the digest; false gives only a count.
 
-Version: 3.0.0
+Version: 3.1.0
 
 Change log:
+  - v3.1.0 (2027-01-01): Support alternative conditions with shared exceptions.
   - v3.0.0 (2026-12-31): Expose rule outcomes during the existing first-match check.
   - v3.0.0 (2026-12-31): Apply the same display-name checks to raw address conditions.
   - v3.0.0 (2026-12-30): Use validated header mailboxes for rules and exceptions.
@@ -66,6 +67,7 @@ class Rule:
     conditions: tuple  # of (field, compiled pattern)
     exceptions: tuple
     rule_id: str = ""
+    match_any: bool = False
 
 
 class Mistake(Exception):
@@ -102,19 +104,22 @@ def _condition(item, what: str) -> tuple:
 
 def compile_rule(rule: dict) -> Rule:
     """Check one rule. Raises Mistake if anything in it is wrong."""
-    if "all" in rule:
+    if "any" in rule and "all" in rule:
+        raise Mistake('choose either "all" or "any" for the conditions')
+    group = "any" if "any" in rule else "all"
+    if group in rule:
         if "field" in rule or "pattern" in rule:
-            raise Mistake('it has both "all" and a "field" or "pattern" of its own; move that into "all"')
-        if not isinstance(rule["all"], list) or not rule["all"]:
-            raise Mistake('"all" must be a list with at least one condition')
-        conditions = [_condition(c, f"condition {n}") for n, c in enumerate(rule["all"], 1)]
+            raise Mistake(f'it has both "{group}" and a "field" or "pattern" of its own')
+        if not isinstance(rule[group], list) or not rule[group]:
+            raise Mistake(f'"{group}" must be a list with at least one condition')
+        conditions = [_condition(c, f"condition {n}") for n, c in enumerate(rule[group], 1)]
     else:
         conditions = [_condition(rule, "it")]
     exceptions = rule.get("except", [])
     if not isinstance(exceptions, list):
         raise Mistake('"except" must be a list')
     return Rule(str(rule.get("name", "")), tuple(conditions),
-                tuple(_condition(c, f"exception {n}") for n, c in enumerate(exceptions, 1)), rule.get("id", ""))
+                tuple(_condition(c, f"exception {n}") for n, c in enumerate(exceptions, 1)), rule.get("id", ""), match_any=group == "any")
 
 
 def compile_rules(items: list) -> tuple[list[Rule], list[str]]:
@@ -178,7 +183,8 @@ def evaluate(rule: Rule, fields: dict) -> str:
             return pattern.search(text) or pattern.search(clean_subject(text)) or pattern.search(one_line(text))
         return pattern.search(text) or (field != "body" and pattern.search(one_line(text)))
     try:
-        if not all(hit(c) for c in rule.conditions):
+        combine = any if rule.match_any else all
+        if not combine(hit(c) for c in rule.conditions):
             return "miss"
         return "excluded" if any(hit(c) for c in rule.exceptions) else "matched"
     except Ambiguous:

@@ -36,6 +36,8 @@ The panel’s [rule editor](README.md#rules) saves each rule as an object in the
 }
 ```
 
+Use `"all"` for AND or replace it with `"any"` for OR. Each takes a nonempty list of conditions. A rule containing both keys is skipped. Any matching exception blocks the entire rule. Single-condition and existing `"all"` rules need no conversion. Versions through 3.0.2 cannot run `"any"` rules. Before rolling back, keep a backup of your current settings and restore the matching earlier settings with the earlier app.
+
 The available fields are `from`, `to`, `subject` and `body`. Match types are `contains`, `is`, `address` and `regex`. On From and To, `address` compares parsed addresses. On Subject or Message text, it searches for a complete address within the text. With other match types, a From or To field includes the display name. Subject matching uses the original text and a copy with emoji and invisible characters removed. The panel and digest also hide decorative symbols in subjects and mail display names. This extra formatting happens only for display, so a rule or exception can match an original symbol. A display name that becomes empty leaves the address visible. The body check searches plain text and HTML parts.
 
 A missing `match` defaults to `regex`. The older single-condition form still accepts `field` and `pattern` on the rule itself. Let the app maintain `id`, `last_hit` and `total_hits`. Older records that can’t be linked reliably to a rule remain count-only.
@@ -51,7 +53,7 @@ Choose **matches pattern** for a Python regular expression. Patterns ignore case
 | `one.?time (offer\|deal)` | “one-time offer” or “one time deal” |
 | `bitcoin.*(wallet\|payment\|address)` | “bitcoin” followed by one of the three terms |
 
-In JSON, double each backslash. The panel pattern `\bwin\b` becomes `"\\bwin\\b"`. A broad pattern can catch legitimate mail. Add another condition or an address exception to narrow the match.
+In JSON, double each backslash. The panel pattern `\bwin\b` becomes `"\\bwin\\b"`. A broad pattern can catch legitimate mail. To narrow the match, add an exception or use AND with an additional condition.
 
 ## The Spam Domain check
 

@@ -1,4 +1,5 @@
 'use strict';
+// Change log: v3.1.0 (2027-01-01) Choose AND or OR in the rule editor.
 // Change log: v3.0.1 (2026-12-31) Refresh monitoring uptime on Home without redrawing the page.
 // Change log: v3.0.0 (2026-12-31) Show the sweep explanation below each remaining sender.
 // Change log: v3.0.0 (2026-12-30) Open support drafts directly and offer a weekly usage switch.
@@ -203,11 +204,11 @@ function home() {
 // ---- Rules
 
 const blank = () => ({ field: 'from', match: 'contains', pattern: '' });
-const sentence = (r) => r.all.map(one).join(' and ') + (r.except.length ? ', except when ' + r.except.map(one).join(' or ') : '');
+const sentence = (r) => r.all.map(one).join(r.mode === 'any' ? ' or ' : ' and ') + (r.except.length ? ', except when ' + r.except.map(one).join(' or ') : '');
 const one = (c) => `${words(FIELDS, c.field)} ${words(KINDS, c.match)} “${c.pattern}”`;
 
 function edit(rule, index, from) {
-  ui.edit = { rule: structuredClone(rule), index, from, name: rule.name, revision: data.revision };
+  ui.edit = { rule: { mode: 'all', ...structuredClone(rule) }, index, from, name: rule.name, revision: data.revision };
   ui.tried = null; ui.error = ''; ui.remove = -1; ui.screen = 'rules';
   draw(); scrollTo(0, 0); document.getElementById('name')?.focus();
 }
@@ -235,7 +236,8 @@ function editor() {
   const r = ui.edit.rule, t = ui.tried;
   return h('section', { class: 'card', 'aria-label': 'Rule' }, h('h2', null, ui.edit.index === null ? 'New rule' : 'Change rule'), ui.edit.from ? quiet(`Started from: ${ui.edit.from}`) : null,
     h('label', { class: 'field' }, 'Name', h('input', { id: 'name', value: r.name, autocomplete: 'off', maxlength: 100, oninput: (e) => { r.name = e.target.value; } })),
-    h('div', { class: 'stack' }, h('strong', null, 'Move mail to Trash when all of these are true'), conditions('all', 'Condition'), h('div', null, button('add-all', 'Add a condition', () => { r.all.push(blank()); ui.tried = null; draw(); }, 'link'))),
+    h('div', { class: 'stack' }, h('label', { class: 'buttons' }, h('strong', { class: 'match-label' }, 'Move mail to Trash when'), pick('match-mode', 'Move mail to Trash when', [['all', 'All conditions match (AND)'], ['any', 'Any condition matches (OR)']], r, 'mode')),
+      conditions('all', 'Condition'), h('div', null, button('add-all', 'Add a condition', () => { r.all.push(blank()); ui.tried = null; draw(); }, 'link'))),
     h('div', { class: 'stack' }, h('strong', null, 'Except when any of these is true'), r.except.length ? conditions('except', 'Exception') : quiet('No exceptions.'), h('div', null, button('add-except', 'Add an exception', () => { r.except.push(blank()); ui.tried = null; draw(); }, 'link'))),
     h('div', { class: 'line last' }, onOff('listed', r.listed, 'List each message', () => { r.listed = !r.listed; draw(); }), h('div', { class: 'words' }, h('strong', null, 'List each message'), h('div', { class: 'quiet' }, r.listed ? 'On: Home and the digest show the sender and subject of everything this rule catches.' : 'Off: Home and the digest show only how many it caught.'))),
     errorLine(),
@@ -245,7 +247,7 @@ function editor() {
       t.caught.length ? h('ul', null, t.caught.slice(0, 50).map((m) => h('li', null, m.subject, h('span', { class: 'quiet' }, ` · ${m.from}`)))) : null, t.caught.length > 50 ? quiet('The first 50 are shown.') : null,
       t.unread.length ? h('p', { class: 'problem' }, `${t.unread.join(' and ')} couldn’t be read, so it wasn’t tried there.`) : null, quiet('Nothing has been deleted.')) : null,
     h('div', { class: 'buttons' }, button('save', busy === 'rule/save' ? 'Saving…' : 'Save rule', async () => { const a = asked(); if (await act('rule/save', a)) { ui.edit = null; ui.tried = null; } else refind(); draw(); }, 'main'),
-      button('try', busy === 'rule/try' ? 'Trying…' : 'Try it', async () => { ui.tried = null; const a = await act('rule/try', asked()); if (a) { ui.tried = a.tried; draw(); document.getElementById('tried')?.scrollIntoView({ block: 'nearest' }); } }),
+      button('try', busy === 'rule/try' ? 'Trying…' : 'Try it', async () => { ui.tried = null; const before = JSON.stringify(asked()); const a = await act('rule/try', asked()); if (a && ui.edit && before === JSON.stringify(asked())) { ui.tried = a.tried; draw(); document.getElementById('tried')?.scrollIntoView({ block: 'nearest' }); } }),
       button('cancel', 'Cancel', () => { ui.edit = null; ui.tried = null; ui.error = ''; draw(); })));
 }
 

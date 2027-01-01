@@ -1,3 +1,4 @@
+# Change log: v3.1.0 (2027-01-01) Verify alternative conditions and exceptions.
 """The control panel, started as it really is, on pretend mail."""
 import http.client
 import json
@@ -322,6 +323,47 @@ class Panel(pretend.Case):
             self.refused("rule/delete", {"index": index, "revision": now()}, "isn't there")
         self.assertEqual(self.ask("rule/delete", {"index": 0, "revision": now()})[0], 200)
         self.assertEqual([r["name"] for r in self.saved_config()["rules"]], ["Prize"])
+
+    def test_any_preview_save_sweep_and_switch_back(self):
+        self.open(spam=[message(subject="Offer"), message(subject="Second", body="Reward"),
+                        message("Library <events@example.org>", "Offer", "Reward"), message(subject="Other")])
+        self.read()
+        original = self.saved_config()["rules"][0]
+        self.assertEqual(self.state()["rules"][0]["mode"], "all")
+        made = {**NEW, "mode": "any", "all": [{"field": "subject", "match": "contains", "pattern": "Offer"},
+                                               {"field": "body", "match": "contains", "pattern": "Reward"}],
+                "except": [{"field": "from", "match": "address", "pattern": "events@example.org"}]}
+        code, result = self.ask("rule/try", {"rule": made})
+        self.assertEqual(code, 200, result)
+        self.assertEqual((len(result["tried"]["caught"]), result["tried"]["excluded"]), (4, 2))
+        self.assertEqual(self.saved_config()["rules"], [original])
+        code, result = self.ask("rule/save", {"rule": made, "revision": self.state()["revision"]})
+        self.assertEqual(code, 200, result)
+        saved = self.saved_config()["rules"][1]
+        self.assertEqual(saved["any"], made["all"])
+        self.assertNotIn("all", saved)
+        self.ran("sweep")
+        for server in self.servers.values():
+            self.assertCountEqual(server.subjects(server.trash), ["Offer", "Second"])
+            self.assertCountEqual(server.subjects(server.spam), ["Offer", "Other"])
+        view = self.state()["rules"][1]
+        self.assertEqual((view["mode"], view["total"], view["except"]), ("any", 4, made["except"]))
+        code, result = self.ask("rule/save", {"rule": {**view, "mode": "all"}, "index": 1,
+                                              "revision": self.state()["revision"]})
+        self.assertEqual(code, 200, result)
+        restored = self.saved_config()["rules"][1]
+        self.assertNotIn("any", restored)
+        self.assertEqual(restored["all"], made["all"])
+        self.assertEqual((restored["id"], restored["total_hits"]), (saved["id"], 4))
+
+    def test_mode_validation_and_catch_all_protection(self):
+        self.open()
+        address = {"field": "from", "match": "address", "pattern": "sender@example.org"}
+        broad = {"field": "subject", "match": "regex", "pattern": ".*"}
+        for endpoint in ("rule/save", "rule/try"):
+            self.refused(endpoint, {"rule": {**NEW, "mode": "either"}}, "all or any")
+            self.refused(endpoint, {"rule": {**NEW, "mode": "any", "all": [address, broad]}}, "every message")
+        self.assertIn("all", panel._made_rule({**NEW, "all": [address, broad]}))
 
     def test_what_a_rule_caught(self):
         self.open()

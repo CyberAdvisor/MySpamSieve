@@ -13,9 +13,10 @@ stops by itself a few minutes after the page is closed.
 Opening it runs sweep.py, as Sweep now and the daily run do. The only mail this program
 changes by itself is one message at a time, moved to Trash by Trash it.
 
-Version: 3.0.2
+Version: 3.1.0
 
 Change log:
+  - v3.1.0 (2027-01-01): Preview and save rules matching any or all conditions.
   - v3.0.2 (2027-01-01): Read diagnostics since the last successful digest.
   - v3.0.1 (2026-12-31): Include the running monitor’s start time in Home status.
   - v3.0.0 (2026-12-31): Separate message explanations from operational problems on Home.
@@ -235,9 +236,10 @@ def rule_view(item, number: int, config: dict) -> dict:
               "problem": "This rule can't be read, so it isn't used. Delete it, and make it again if you need it."}
     if not isinstance(item, dict):
         return broken
+    mode = "any" if "any" in item else "all"
     try:
         view = {"name": str(item.get("name") or broken["name"]), "on": item.get("enabled", True) is True,
-                "all": _conditions(item["all"] if "all" in item else [item]), "except": _conditions(item.get("except", [])),
+                "mode": mode, "all": _conditions(item.get(mode, [item])), "except": _conditions(item.get("except", [])),
                 "hit": item.get("last_hit") if isinstance(item.get("last_hit"), str) else None, "total": common.total_hits(item),
                 "listed": listed_in_digest(item, config), "broken": False, "problem": None}
     except ValueError:
@@ -475,6 +477,11 @@ def _made_rule(asked) -> dict:
     if not name:
         raise Refused("Give the rule a name.")
     made = {"name": name, "enabled": asked.get("on") is True, "list_in_digest": asked.get("listed") is True}
+    # The editor always sends the condition rows in "all". Store only one
+    # group key so older versions skip an unsupported OR rule safely.
+    mode = asked.get("mode", "all")
+    if mode not in ("all", "any") or "any" in asked:
+        raise Refused("Choose whether all or any conditions must match.")
     for key, what in (("all", "condition"), ("except", "exception")):
         items = asked.get(key)
         if not isinstance(items, list) or len(items) > 50 or not all(isinstance(c, dict) for c in items):
@@ -485,6 +492,8 @@ def _made_rule(asked) -> dict:
         made[key] = [{k: c.get(k) for k in ("field", "match", "pattern")} for c in items]
     if not made["all"]:
         raise Refused("Add at least one condition, or the rule has nothing to look for.")
+    if mode == "any":
+        made["any"] = made.pop("all")
     if not made["except"]:
         del made["except"]
     try:
@@ -492,7 +501,7 @@ def _made_rule(asked) -> dict:
     except Mistake as e:
         raise Refused(f"This rule won't work: {e}. Fix the pattern (a missing bracket is the usual cause), or choose "
                       "\u201ccontains\u201d to look for plain words.")
-    if all(pattern.search("") for _, pattern in rule.conditions):
+    if evaluate(rule, {"addresses": {"from": [], "to": []}}) in ("matched", "excluded"):
         raise Refused("This rule would catch every message, even an empty one. Make its conditions more exact.")
     return made
 
