@@ -317,6 +317,7 @@ class Delivery(pretend.Case):
 
 
 class Statistics(pretend.Case):
+    @mock.patch.object(common, "local_date", new=lambda: "2027-01-01")
     def test_unique_and_rolling(self):
         import activity
         from datetime import date, timedelta
@@ -328,7 +329,10 @@ class Statistics(pretend.Case):
         view = panel.state()
         self.assertEqual(view["rules"][0]["recent"], 1)
         self.assertEqual(view["trackedDays"], 1)
-        self.assertTrue(view["month"]["partial"])
+        # One tracked day covers the month so far only on the first.
+        self.assertFalse(view["month"]["partial"])
+        with mock.patch.object(common, "local_date", return_value="2027-01-02"):
+            self.assertTrue(panel.state()["month"]["partial"])
         self.assertEqual([view["month"][k] for k in ("examined", "handled", "review", "rules", "domain")], [3, 2, 1, 1, 1])
         with common.changing_config() as config:
             config["rules"][0]["name"] = "Renamed"
