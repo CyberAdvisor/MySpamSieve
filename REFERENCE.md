@@ -95,6 +95,8 @@ To inspect a particular message, append its number, for example `python3 debug_s
 
 ## Development
 
+GitHub Actions runs the isolated test suite on macOS for pushes to `main` and pull requests. It uses simulated services and has no deployment step.
+
 ```bash
 sandbox=$(mktemp -d) && HOME="$sandbox" TMPDIR="$sandbox" PYTHONPYCACHEPREFIX="$sandbox/cache" python3 -B -m unittest discover -q -s tests -t .
 ```

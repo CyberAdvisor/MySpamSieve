@@ -1,0 +1,27 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The compatibility test reads the original implementation from this tag.
+          fetch-depth: 0
+      - name: Verify the 1.1.6 reference release
+        run: test "$(git rev-parse 'v1.1.6^{commit}')" = c493a2d91457d4af76c649cac0929ca905ee3dab
+      - name: Run isolated tests
+        run: |
+          sandbox=$(mktemp -d)
+          export HOME="$sandbox" TMPDIR="$sandbox" PYTHONPYCACHEPREFIX="$sandbox/cache"
+          /usr/bin/python3 -B -m unittest discover -q -s tests -t .
