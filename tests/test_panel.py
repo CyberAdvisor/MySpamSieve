@@ -116,6 +116,16 @@ class Panel(pretend.Case):
             self.assertNotIn("unsafe", headers["Content-Security-Policy"])
         self.assertEqual(stat.S_IMODE(os.stat(panel.ABOUT_PATH).st_mode), 0o600)
 
+    def test_release_documentation(self):
+        root = Path(SOURCE)
+        readme = (root / "README.md").read_text()
+        self.assertEqual(readme.splitlines()[2:5], [
+            f"**Current version {common.PROJECT_VERSION}**", "", "[View changelog](CHANGELOG.md)"])
+        self.assertEqual(re.search(r"^## \[([^]]+)\]", (root / "CHANGELOG.md").read_text(), re.M)[1],
+                         common.PROJECT_VERSION)
+        for image in re.findall(r"!\[[^]]+\]\((images/[^)]+)\)", readme):
+            self.assertTrue((root / image).is_file(), image)
+
     def test_version_on_the_page(self):
         self.open()
         page = self.raw("GET", "/")[1].decode()
