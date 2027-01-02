@@ -4,6 +4,10 @@ All notable changes to My Spam Sieve (called Gmail Spam Cleaner, in the MySpammy
 
 ---
 
+## [3.1.1] — 2027-01-02
+
+- Digests and attention alerts now start with each mailbox’s last successful check and the automatic monitor’s uptime. The separate monitoring heading and combined automatic total have been removed. Mail handling and delivery settings are unchanged.
+
 ## [3.1.0] — 2027-01-01
 
 - Choose whether all conditions (AND) or any condition (OR) must match in the rule editor. Existing rules keep their behaviour. Exceptions apply to the whole rule in both modes.

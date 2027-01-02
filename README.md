@@ -1,6 +1,6 @@
 # <img src="images/logo.svg" alt="" width="32" height="32" align="top"> My Spam Sieve
 
-**Current version 3.1.0**
+**Current version 3.1.1**
 
 [View changelog](CHANGELOG.md)
 
@@ -111,7 +111,7 @@ Automatic sweeps focus on new mail and retry inconclusive domain checks. Turning
 
 ## The digest
 
-The digest puts unresolved problems and unconfirmed actions first. A message warning stays visible while the affected message remains in the same folder. Past warnings stay in the local diagnostic log and do not trigger email. If nothing needs attention, the digest says “No issues requiring attention.” It lists up to 200 newly reported messages per account, summarizes previously reported mail, and includes confirmed removals and monitoring status. Messages omitted from the list remain eligible for a later digest.
+The digest starts with each mailbox’s monitoring status and last successful check, followed by the automatic monitor’s uptime. Times are shown in Mountain Time. Unresolved problems and unconfirmed actions come next. A message warning stays visible while the affected message remains in the same folder. Past warnings stay in the local diagnostic log and do not trigger email. If nothing needs attention, the digest says “No issues requiring attention.” It lists up to 200 newly reported messages per account, summarizes previously reported mail, and includes confirmed removals. Messages omitted from the list remain eligible for a later digest.
 
 Under **Settings → Digest**, enter one recipient. Choose a mailbox you trust because the report can contain senders and subjects.
 
@@ -136,7 +136,7 @@ To estimate how many installations are active, My Spam Sieve sends a weekly coun
 
 The first successful sweep starts a waiting period of at least 24 hours. The same delay applies after a version change or switching reporting back on. A later successful sweep can send one count for the whole installation, regardless of how many accounts you use. A failed attempt skips that week.
 
-For 3.1.0 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.1.0`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
+For 3.1.1 the request goes to `myspamsieve.goatcounter.com` with the path `/active/myspamsieve/3.1.1`. The request identifies the app, version and Mac platform. It includes no email addresses, messages, rules, passwords, statistics or persistent identifier. GoatCounter receives your IP address as part of the connection and may derive your country. See [GoatCounter’s privacy policy](https://www.goatcounter.com/help/privacy).
 
 ## Email support
 

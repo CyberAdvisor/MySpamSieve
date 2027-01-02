@@ -1,6 +1,8 @@
+# v3.1.1 (2027-01-02) Verify digest layout and monitor uptime.
 # Change log: v3.0.2 (2027-01-01) Check current warnings and retained diagnostic history.
 import json
 import smtplib
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from tests import pretend
@@ -23,6 +25,42 @@ class Digest(pretend.Case):
 
     def text(self, which=-1):
         return self.post.sent[which][1].get_content()
+
+    def test_monitor_header_and_totals(self):
+        settings = self.config([PRIZE], spam_domain_perm_delete=True, sweep_automatically=True)
+        for server in (self.gmail, self.icloud):
+            server.folders[server.spam].pop()
+        self.assertTrue(sweep.run())
+        now = datetime(2027, 1, 2, 4, 5, tzinfo=common.MOUNTAIN_TZ)
+        saved = {"started": datetime(2027, 1, 1, 8, tzinfo=common.MOUNTAIN_TZ).timestamp()}
+        for kind, delay in (("gmail", 8), ("icloud", 4)):
+            saved[kind] = {"mode": "Real-time", "address": settings["accounts"][kind]["address"],
+                           "last": now.timestamp() - delay * 60}
+        with mock.patch.object(digest.sweeper, "details", return_value=saved), \
+                mock.patch.object(digest.sweeper, "running", return_value=True), \
+                mock.patch.object(digest, "datetime", wraps=datetime) as clock, \
+                mock.patch.object(digest, "local_timestamp", return_value="2027-01-02 04:05 MST"):
+            clock.now.return_value = now
+            self.assertTrue(digest.run())
+        self.assertEqual(self.text(), (
+            f"My Spam Sieve v{digest.PROJECT_VERSION} -- Digest (2027-01-02 04:05 MST)\n\n"
+            "Gmail Spam: Real-time · last successful check 2027-01-02 03:57\n"
+            "iCloud Junk: Real-time · last successful check 2027-01-02 04:01\n"
+            "Uptime: Up since 2027-01-01 8am (20 hours)\n"
+            "No issues requiring attention.\n\n"
+            "DNS Deleted: 2\n" + "-" * 50 + "\n"
+            "2 spam emails from nonexistent sender domains (Spam Domain check)\n\n"
+            "Rule Trashed, count only: 3\n" + "-" * 50 + "\nPrize: 3\n"))
+
+    def test_monitor_uptime(self):
+        start = datetime(2027, 1, 1, 12, 5, tzinfo=common.MOUNTAIN_TZ).timestamp()
+        self.assertEqual(digest.monitor_uptime(False, False, start, start), "Off")
+        self.assertEqual(digest.monitor_uptime(True, False, start, start), "Stopped")
+        for bad in (None, True, "bad", 0, start + 1):
+            self.assertEqual(digest.monitor_uptime(True, True, bad, start), "Unavailable")
+        for seconds, label in [(0, "less than a minute"), (60, "1 minute"), (3600, "1 hour")]:
+            self.assertEqual(digest.monitor_uptime(True, True, start, start + seconds),
+                             f"Up since 2027-01-01 12:05pm ({label})")
 
     def test_counts_by_rule_and_lists_whats_left(self):
         self.assertTrue(daily.run())

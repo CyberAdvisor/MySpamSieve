@@ -15,9 +15,10 @@ time that fails. A refused IDLE switches that account to a 15-minute check.
 config.json holds "sweep_automatically". Anything but true means off.
 sweeper.json says how each connection is, for the control panel.
 
-Version: 3.0.1
+Version: 3.1.1
 
 Change log:
+  - v3.1.1 (2027-01-02): Move email formatting into digest.py.
   - v3.0.1 (2026-12-31): Record the start of this monitor session independently of account connections.
   - v3.0.0 (2026-12-30): Coalesce queued checks, report health and fall back to timed checks.
   - v2.2.0 (2026-12-29): New file.
@@ -144,15 +145,6 @@ def monitoring(config, found, *, saved=None, alive=None):
                      "last": last, "due": due, "overdue": overdue,
                      "problem": data.get("problem") if mode not in ("Off", "Stopped") else None})
     return rows
-
-
-def summary(config, found):
-    lines = []
-    for row in monitoring(config, found):
-        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["last"])) if row["last"] else "not yet"
-        lines.append(f'{row["folder"]}: {row["mode"]}' + (" (overdue)" if row["overdue"] else "") +
-                     f' · last successful check {stamp}' + (f' · {row["problem"]}' if row["problem"] else ""))
-    return "\nMonitoring status\n" + "\n".join(lines) + "\n" if lines else ""
 
 
 class Pending(threading.Event):

@@ -15,9 +15,10 @@ which problems need attention. Diagnostic history stays in errors.log.
   - Trashed by you: each message moved with Trash it, if any
   - DNS Deleted or DNS Trashed: a count, for the nonexistent-domain check
 
-Version: 3.0.2
+Version: 3.1.1
 
 Change log:
+  - v3.1.1 (2027-01-02): Lead with monitoring status and uptime, then show issues and individual totals.
   - v3.0.2 (2027-01-01): Report unresolved checks and preserve historical warnings.
   - v3.0.0 (2026-12-31): Clean displayed mail names without changing the stored records.
   - v3.0.0 (2026-12-30): Track first listings and send attention-only and weekly summaries.
@@ -190,9 +191,46 @@ def rules_listed(config: dict) -> frozenset:
     return frozenset(r["id"] for r in items if len(r["id"]) == 32 and counts[r["id"]] == 1 and listed_in_digest(r, config))
 
 
+def monitor_uptime(enabled, alive, started, now):
+    if not enabled:
+        return "Off"
+    if not alive:
+        return "Stopped"
+    if type(started) not in (float, int) or not 0 < started <= now:
+        return "Unavailable"
+    start = datetime.fromtimestamp(started, MOUNTAIN_TZ)
+    clock = str(start.hour % 12 or 12)
+    if start.minute:
+        clock += f":{start.minute:02d}"
+    clock += "am" if start.hour < 12 else "pm"
+    minutes = int((now - started) // 60)
+    if minutes >= 60:
+        hours = minutes // 60
+        duration = f"{hours} hour{'' if hours == 1 else 's'}"
+    elif minutes:
+        duration = f"{minutes} minute{'' if minutes == 1 else 's'}"
+    else:
+        duration = "less than a minute"
+    return f"Up since {start:%Y-%m-%d} {clock} ({duration})"
+
+
+def monitoring_lines(rows, uptime):
+    lines = []
+    for row in rows:
+        stamp = "not yet"
+        if row["last"]:
+            try:
+                stamp = datetime.fromtimestamp(row["last"], MOUNTAIN_TZ).strftime("%Y-%m-%d %H:%M")
+            except (ValueError, OverflowError, OSError):
+                stamp = "unavailable"
+        lines.append(f'{row["folder"]}: {row["mode"]}' + (" (overdue)" if row["overdue"] else "") +
+                     f' · last successful check {stamp}' + (f' · {row["problem"]}' if row["problem"] else ""))
+    return lines + [f"Uptime: {uptime}"]
+
+
 def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list[str],
-                      listed: frozenset = frozenset()) -> str:
-    lines = [f"My Spam Sieve v{PROJECT_VERSION} -- Digest ({local_timestamp()})", ""]
+                      listed: frozenset = frozenset(), *, monitoring=()) -> str:
+    lines = [f"My Spam Sieve v{PROJECT_VERSION} -- Digest ({local_timestamp()})", "", *monitoring]
 
     def section(title, rows):
         if rows:
@@ -214,6 +252,8 @@ def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list
     other = [line for line in issues if "Unconfirmed action in " not in line]
     if not issues and not any(r.get("mail") for r in remaining):
         lines.extend(["No issues requiring attention.", ""])
+    elif monitoring:
+        lines.append("")
     section(f"Attention required: {len(other)}", other)
     section(f"Unconfirmed actions: {len(uncertain)}", uncertain)
     fresh = [_line(m, r["account"].kind) for r in remaining for m in r.get("mail", [])]
@@ -226,8 +266,6 @@ def build_digest_body(deleted: list[dict], remaining: list[dict], problems: list
     others = [e for e in deleted if not by_domain(e)]
     hand = [e for e in others if e.get("check") == "hand"]
     auto = [e for e in others if e.get("check") != "hand"]
-    if domains or auto:
-        lines.append(f"Automatically handled: {len(domains) + len(auto)}")
     for label, permanent in (("DNS Deleted", True), ("DNS Trashed", False)):
         n = sum((e.get("deletion_type") == "permanent") == permanent for e in domains)
         if n:
@@ -342,14 +380,19 @@ def _deliver(sweep_failed, scheduled):
         warnings.extend(row.get("warnings", []))
     if sweep_failed and not wrong and not any(r.get("problem") for r in remaining):
         warnings.append("The daily sweep did not finish. Check Home and run Sweep now.")
-    for row in sweeper.monitoring(config, found):
+    enabled = sweeper.setting(config)[0]
+    alive = enabled and sweeper.running()
+    saved = sweeper.details()
+    rows = sweeper.monitoring(config, found, saved=saved, alive=alive)
+    for row in rows:
         if row["overdue"] or row["problem"] or row["mode"] == "Stopped":
             warnings.append(f'{row["folder"]}: {row["mode"]}' + (" (overdue)" if row["overdue"] else ""))
     attention = warnings or any(r.get("mail") or r.get("problem") or r.get("omitted") for r in remaining)
     if scheduled and config.get("attention_only") is True and not attention and not weekly_due(state):
         return True
-    body = build_digest_body(deleted, remaining, warnings, rules_listed(config))
-    body += sweeper.summary(config, found)
+    uptime = monitor_uptime(enabled, alive, saved.get("started"), datetime.now(MOUNTAIN_TZ).timestamp())
+    body = build_digest_body(deleted, remaining, warnings, rules_listed(config),
+                             monitoring=monitoring_lines(rows, uptime))
     with common.settings_lock():
         current = load_config()
         if current != config or accounts.load_accounts(current)[0] != found:
